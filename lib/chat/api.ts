@@ -70,6 +70,7 @@ type RawMessage = {
 	text: string;
 	created_at_ms: number;
 	media: RawMedia | null;
+	media_group_id: string | null;
 	reply_to_id: string | null;
 	reply_preview: RawReplyPreview | null;
 	forwarded_from: RawForwardedFrom | null;
@@ -142,6 +143,7 @@ export type ApiMessage = {
 	text: string;
 	createdAtMs: number;
 	media: ApiMedia | null;
+	mediaGroupId: string | null;
 	replyToId: string | null;
 	replyPreview: ApiReplyPreview | null;
 	forwardedFrom: ApiForwardedFrom | null;
@@ -172,6 +174,7 @@ function messageFromRaw(m: RawMessage): ApiMessage {
 		text: m.text,
 		createdAtMs: m.created_at_ms,
 		media: mediaFromRaw(m.media),
+		mediaGroupId: m.media_group_id,
 		replyToId: m.reply_to_id,
 		replyPreview: m.reply_preview
 			? {
@@ -727,7 +730,12 @@ export async function joinChannel(
 	await request(`/chats/${chatId}/join`, { method: "POST", token });
 }
 
-export type MediaUploadKind = "image" | "file" | "round_video" | "voice";
+export type MediaUploadKind =
+	| "image"
+	| "file"
+	| "round_video"
+	| "video"
+	| "voice";
 
 export type UploadedMedia = {
 	mediaId: string;
@@ -742,46 +750,62 @@ export type UploadedMedia = {
 // Content-Type. Returns just the bits needed to reference it in a
 // SendMessage; the server mints the actual signed URL when the message is
 // broadcast, not here.
-export async function uploadMedia(
+//
+// `XMLHttpRequest`, not `fetch` — only `xhr.upload.onprogress` gives a real
+// bytes-sent fraction for a request body; `fetch` has no equivalent for
+// uploads (only for reading a response stream), which is what the composer's
+// circular upload-progress ring is driven by.
+export function uploadMedia(
 	token: string,
 	chatId: string,
 	kind: MediaUploadKind,
 	mime: string,
 	bytes: Blob | ArrayBuffer | Uint8Array,
 	name?: string,
+	onProgress?: (fraction: number) => void,
 ): Promise<UploadedMedia> {
 	const params = new URLSearchParams({ kind });
 	if (name) params.set("name", name);
-	const res = await fetch(`${HTTP_URL}/chats/${chatId}/media?${params}`, {
-		method: "POST",
-		headers: {
-			Authorization: `Bearer ${token}`,
-			"Content-Type": mime,
-		},
-		body: bytes as BodyInit,
+	return new Promise((resolve, reject) => {
+		const xhr = new XMLHttpRequest();
+		xhr.open("POST", `${HTTP_URL}/chats/${chatId}/media?${params}`);
+		xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+		xhr.setRequestHeader("Content-Type", mime);
+		if (onProgress) {
+			xhr.upload.onprogress = (event) => {
+				if (event.lengthComputable) onProgress(event.loaded / event.total);
+			};
+		}
+		xhr.onload = () => {
+			const text = xhr.responseText;
+			const body = text ? safeJsonParse(text) : null;
+			if (xhr.status < 200 || xhr.status >= 300) {
+				reject(
+					new ApiError(
+						xhr.status,
+						typeof body === "string" ? body : text || xhr.statusText,
+					),
+				);
+				return;
+			}
+			const raw = body as {
+				media_id: string;
+				kind: string;
+				mime: string;
+				name: string | null;
+				size: number;
+			};
+			resolve({
+				mediaId: raw.media_id,
+				kind: raw.kind,
+				mime: raw.mime,
+				name: raw.name,
+				size: raw.size,
+			});
+		};
+		xhr.onerror = () => reject(new ApiError(0, "network error"));
+		xhr.send(bytes as XMLHttpRequestBodyInit);
 	});
-	const text = await res.text();
-	const body = text ? safeJsonParse(text) : null;
-	if (!res.ok) {
-		throw new ApiError(
-			res.status,
-			typeof body === "string" ? body : text || res.statusText,
-		);
-	}
-	const raw = body as {
-		media_id: string;
-		kind: string;
-		mime: string;
-		name: string | null;
-		size: number;
-	};
-	return {
-		mediaId: raw.media_id,
-		kind: raw.kind,
-		mime: raw.mime,
-		name: raw.name,
-		size: raw.size,
-	};
 }
 
 // Clears the caller's own view of this chat's history. The other

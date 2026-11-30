@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, Download, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Video, X } from "lucide-react";
 import { useEffect } from "react";
 import { mediaUrl } from "@/lib/chat/api";
 import type { UIMedia } from "@/lib/chat/useChatSession";
@@ -13,7 +13,7 @@ export type LightboxItem = {
 };
 
 type Props = {
-	items: LightboxItem[]; // oldest-first, already-loaded image/round_video messages for this chat
+	items: LightboxItem[]; // oldest-first, already-loaded image/video/round_video messages for this chat
 	activeId: string;
 	onClose: () => void;
 	onNavigate: (id: string) => void;
@@ -109,8 +109,9 @@ export function MediaLightbox({
 				{atStart && loadingOlder && (
 					<p className="lightbox-loading">Loading older media…</p>
 				)}
-				{current.media.kind === "round_video" ? (
-					// biome-ignore lint/a11y/useMediaCaption: user-recorded chat video, no transcript to provide
+				{current.media.kind === "round_video" ||
+				current.media.kind === "video" ? (
+					// biome-ignore lint/a11y/useMediaCaption: user-recorded/attached chat video, no transcript to provide
 					<video
 						key={current.id}
 						src={url}
@@ -150,6 +151,10 @@ export function MediaLightbox({
 						>
 							{item.media.kind === "round_video" ? (
 								<span className="lightbox-thumb-video-placeholder" />
+							) : item.media.kind === "video" ? (
+								<span className="lightbox-thumb-video-placeholder lightbox-thumb-video-placeholder-rect">
+									<Video size={14} />
+								</span>
 							) : (
 								// biome-ignore lint/performance/noImgElement: tiny lazy thumbnail of a remote, signed URL
 								<img src={mediaUrl(item.media.url)} alt="" loading="lazy" />

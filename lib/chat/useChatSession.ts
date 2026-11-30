@@ -53,6 +53,10 @@ export type UIMessage = {
 	time: string;
 	fromMe: boolean;
 	media?: UIMedia;
+	// Shared by every message sent together as one multi-photo batch —
+	// consecutive messages (same author, same chat) carrying the same
+	// mediaGroupId render as one album/grid instead of N separate bubbles.
+	mediaGroupId?: string;
 	replyTo?: UIReplyPreview;
 	forwardedFrom?: UIForwardedFrom;
 	editedAtMs?: number;
@@ -156,6 +160,7 @@ function uiMessageFromApi(m: api.ApiMessage, myUserId: string): UIMessage {
 		time: formatTime(m.createdAtMs),
 		fromMe: m.authorId === myUserId,
 		media: mediaFromApi(m.media),
+		mediaGroupId: m.mediaGroupId ?? undefined,
 		replyTo: replyToFromApi(m.replyPreview),
 		forwardedFrom: forwardedFromFromApi(m.forwardedFrom),
 		editedAtMs: m.editedAtMs ?? undefined,
@@ -773,6 +778,7 @@ export function useChatSession() {
 						time: formatTime(Number(m.createdAtMs)),
 						fromMe: String(m.authorId) === current.userId,
 						media: m.media && mediaFromProto(m.media),
+						mediaGroupId: m.mediaGroupId ? String(m.mediaGroupId) : undefined,
 						replyTo: replyToFromProto(m.replyPreview),
 						forwardedFrom: forwardedFromFromProto(m.forwardedFrom),
 						isSystem: m.kind === "system",
@@ -1629,6 +1635,8 @@ export function useChatSession() {
 				name?: string;
 				durationMs?: number;
 				replyToId?: string;
+				mediaGroupId?: string;
+				onProgress?: (fraction: number) => void;
 			} = {},
 		): Promise<{ ok: true } | { ok: false; error: string }> => {
 			if (!session) return { ok: false, error: "not signed in" };
@@ -1641,6 +1649,7 @@ export function useChatSession() {
 					blob.type || "application/octet-stream",
 					blob,
 					options.name,
+					options.onProgress,
 				);
 				clientRef.current?.sendMessage(
 					BigInt(chatId),
@@ -1655,6 +1664,8 @@ export function useChatSession() {
 						durationMs: BigInt(Math.round(options.durationMs ?? 0)),
 					},
 					options.replyToId ? BigInt(options.replyToId) : undefined,
+					undefined,
+					options.mediaGroupId ? BigInt(options.mediaGroupId) : undefined,
 				);
 				return { ok: true };
 			} catch (err) {

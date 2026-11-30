@@ -64,6 +64,7 @@ export class GatewayClient {
 		media?: OutgoingMediaRef,
 		replyToId?: bigint,
 		forwardedFrom?: OutgoingForwardedFrom,
+		mediaGroupId?: bigint,
 	) {
 		this.send({
 			op: Op.OP_SEND_MESSAGE,
@@ -77,6 +78,7 @@ export class GatewayClient {
 					media: media && { ...media, url: "" },
 					replyToId: replyToId ?? 0n,
 					forwardedFrom,
+					mediaGroupId: mediaGroupId ?? 0n,
 				},
 			},
 		});

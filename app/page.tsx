@@ -60,6 +60,9 @@ import {
 	UserPlus,
 	Users,
 	Video,
+	Volume1,
+	Volume2,
+	VolumeX,
 	X,
 } from "lucide-react";
 import {
@@ -69,6 +72,7 @@ import {
 	type ReactNode,
 	type UIEvent,
 	useEffect,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -182,6 +186,7 @@ type TranslationKey =
 	| "more"
 	| "attach"
 	| "photo"
+	| "sendVideo"
 	| "emoji"
 	| "roundVideo"
 	| "close"
@@ -217,6 +222,7 @@ const copy: Record<Locale, Record<TranslationKey, string>> = {
 		more: "Suhbat sozlamalari",
 		attach: "Fayl biriktirish",
 		photo: "Rasm yuborish",
+		sendVideo: "Video yuborish",
 		emoji: "Emoji qo‘shish",
 		roundVideo: "Dumaloq video yuborish",
 		close: "Suhbatlar ro‘yxatini yopish",
@@ -251,6 +257,7 @@ const copy: Record<Locale, Record<TranslationKey, string>> = {
 		more: "Суҳбат созламалари",
 		attach: "Файл бириктириш",
 		photo: "Расм юбориш",
+		sendVideo: "Видео юбориш",
 		emoji: "Эмодзи қўшиш",
 		roundVideo: "Думалоқ видео юбориш",
 		close: "Суҳбатлар рўйхатини ёпиш",
@@ -285,6 +292,7 @@ const copy: Record<Locale, Record<TranslationKey, string>> = {
 		more: "More conversation options",
 		attach: "Attach a file",
 		photo: "Send a photo",
+		sendVideo: "Send a video",
 		emoji: "Add emoji",
 		roundVideo: "Record a round video",
 		close: "Close conversation list",
@@ -319,6 +327,7 @@ const copy: Record<Locale, Record<TranslationKey, string>> = {
 		more: "Другие параметры чата",
 		attach: "Прикрепить файл",
 		photo: "Отправить фото",
+		sendVideo: "Отправить видео",
 		emoji: "Добавить эмодзи",
 		roundVideo: "Записать круглое видео",
 		close: "Закрыть список чатов",
@@ -353,6 +362,7 @@ const copy: Record<Locale, Record<TranslationKey, string>> = {
 		more: "Weitere Chatoptionen",
 		attach: "Datei anhängen",
 		photo: "Foto senden",
+		sendVideo: "Video senden",
 		emoji: "Emoji hinzufügen",
 		roundVideo: "Rundvideo aufnehmen",
 		close: "Chatliste schließen",
@@ -387,6 +397,7 @@ const copy: Record<Locale, Record<TranslationKey, string>> = {
 		more: "Más opciones de conversación",
 		attach: "Adjuntar archivo",
 		photo: "Enviar foto",
+		sendVideo: "Enviar video",
 		emoji: "Añadir emoji",
 		roundVideo: "Grabar un video redondo",
 		close: "Cerrar lista de conversaciones",
@@ -421,6 +432,7 @@ const copy: Record<Locale, Record<TranslationKey, string>> = {
 		more: "Маектин башка жөндөөлөрү",
 		attach: "Файл тиркөө",
 		photo: "Сүрөт жөнөтүү",
+		sendVideo: "Видео жөнөтүү",
 		emoji: "Эмодзи кошуу",
 		roundVideo: "Тегерек видео жазуу",
 		close: "Маектер тизмесин жабуу",
@@ -455,6 +467,7 @@ const copy: Record<Locale, Record<TranslationKey, string>> = {
 		more: "Чаттың басқа параметрлері",
 		attach: "Файл тіркеу",
 		photo: "Сурет жіберу",
+		sendVideo: "Бейне жіберу",
 		emoji: "Эмодзи қосу",
 		roundVideo: "Дөңгелек видео жазу",
 		close: "Чаттар тізімін жабу",
@@ -489,6 +502,7 @@ const copy: Record<Locale, Record<TranslationKey, string>> = {
 		more: "Имконоти дигари чат",
 		attach: "Замима кардани файл",
 		photo: "Фиристодани акс",
+		sendVideo: "Фиристодани видео",
 		emoji: "Илова кардани эмодзи",
 		roundVideo: "Сабти видеои гард",
 		close: "Пӯшидани рӯйхати чатҳо",
@@ -523,6 +537,7 @@ const copy: Record<Locale, Record<TranslationKey, string>> = {
 		more: "Söhbetiň beýleki sazlamalary",
 		attach: "Faýl goş",
 		photo: "Surat iber",
+		sendVideo: "Wideo iber",
 		emoji: "Emoji goş",
 		roundVideo: "Tegelek wideo ýazdyr",
 		close: "Söhbet sanawyny ýap",
@@ -557,6 +572,7 @@ const copy: Record<Locale, Record<TranslationKey, string>> = {
 		more: "Diğer sohbet seçenekleri",
 		attach: "Dosya ekle",
 		photo: "Fotoğraf gönder",
+		sendVideo: "Video gönder",
 		emoji: "Emoji ekle",
 		roundVideo: "Yuvarlak video kaydet",
 		close: "Sohbet listesini kapat",
@@ -591,6 +607,7 @@ const copy: Record<Locale, Record<TranslationKey, string>> = {
 		more: "Plus d'options de discussion",
 		attach: "Joindre un fichier",
 		photo: "Envoyer une photo",
+		sendVideo: "Envoyer une vidéo",
 		emoji: "Ajouter un emoji",
 		roundVideo: "Enregistrer une vidéo ronde",
 		close: "Fermer la liste des discussions",
@@ -625,6 +642,7 @@ const copy: Record<Locale, Record<TranslationKey, string>> = {
 		more: "Altre opzioni della chat",
 		attach: "Allega un file",
 		photo: "Invia una foto",
+		sendVideo: "Invia un video",
 		emoji: "Aggiungi emoji",
 		roundVideo: "Registra un video rotondo",
 		close: "Chiudi l'elenco delle chat",
@@ -761,6 +779,7 @@ function isEmojiOnlyMessage(text: string): boolean {
 function mediaKindLabel(kind: string): string {
 	if (kind === "image") return "Photo";
 	if (kind === "round_video") return "Round video";
+	if (kind === "video") return "Video";
 	if (kind === "voice") return "Voice message";
 	return "File";
 }
@@ -962,58 +981,317 @@ function FormattedTextLines({ text }: { text: string }) {
 	);
 }
 
-function VoiceBubble({ media }: { media: UIMedia }) {
-	const audioRef = useRef<HTMLAudioElement>(null);
-	const [playing, setPlaying] = useState(false);
-	const [progress, setProgress] = useState(0);
-	const [currentTime, setCurrentTime] = useState(0);
-	const durationSeconds = (media.durationMs ?? 0) / 1000;
+const VOICE_WAVEFORM_BARS = 40;
 
-	function togglePlay() {
-		const audio = audioRef.current;
-		if (!audio) return;
-		if (playing) audio.pause();
-		else void audio.play();
+// Decoded once per URL and cached — re-fetching/re-decoding on every render
+// (or every time a bubble remounts while scrolling) would be wasteful, and
+// the result never changes for a given recording. Settles to the same
+// array of peaks (0..1, tallest bar normalized to 1) everyone reads.
+const voiceWaveformCache = new Map<string, number[]>();
+const voiceWaveformPending = new Map<string, Promise<number[]>>();
+
+async function computeVoiceWaveform(url: string): Promise<number[]> {
+	const cached = voiceWaveformCache.get(url);
+	if (cached) return cached;
+	const pending = voiceWaveformPending.get(url);
+	if (pending) return pending;
+
+	const promise = (async () => {
+		try {
+			const response = await fetch(url);
+			const arrayBuffer = await response.arrayBuffer();
+			const audioContext = new AudioContext();
+			const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
+			const channel = audioBuffer.getChannelData(0);
+			const samplesPerBar = Math.max(
+				1,
+				Math.floor(channel.length / VOICE_WAVEFORM_BARS),
+			);
+			const peaks: number[] = [];
+			for (let bar = 0; bar < VOICE_WAVEFORM_BARS; bar++) {
+				let max = 0;
+				const start = bar * samplesPerBar;
+				for (let i = start; i < start + samplesPerBar; i++) {
+					const value = Math.abs(channel[i] ?? 0);
+					if (value > max) max = value;
+				}
+				peaks.push(max);
+			}
+			void audioContext.close();
+			const tallest = Math.max(...peaks, 0.01);
+			const normalized = peaks.map((peak) => peak / tallest);
+			voiceWaveformCache.set(url, normalized);
+			return normalized;
+		} catch {
+			// Decoding failed (unsupported format, network error, etc.) — the
+			// caller falls back to a flat placeholder shape, same as "still
+			// loading", so this never blocks playback itself.
+			return [];
+		} finally {
+			voiceWaveformPending.delete(url);
+		}
+	})();
+	voiceWaveformPending.set(url, promise);
+	return promise;
+}
+
+// Reads its play state from the single shared <audio> element (see the
+// top-level render in Home) instead of owning one itself — a per-bubble
+// audio element would get destroyed the moment its chat's message list
+// unmounts (i.e. the instant the user switches chats), killing playback.
+type VoiceControl = {
+	isActive: boolean;
+	playing: boolean;
+	progress: number;
+	currentTime: number;
+	playbackRate: number;
+	onToggle: () => void;
+	onSeek: (fraction: number) => void;
+	onCycleRate: () => void;
+};
+
+// A flat placeholder shape shown until the real waveform (decoded from the
+// actual recording — see computeVoiceWaveform) is ready, so the bubble
+// never shows a blank gap while that fetch/decode is in flight.
+const VOICE_WAVEFORM_PLACEHOLDER = Array.from(
+	{ length: VOICE_WAVEFORM_BARS },
+	() => 0.35,
+);
+
+function VoiceBubble({
+	media,
+	voice,
+}: {
+	media: UIMedia;
+	voice: VoiceControl;
+}) {
+	const url = mediaUrl(media.url);
+	const durationSeconds = (media.durationMs ?? 0) / 1000;
+	const playing = voice.isActive && voice.playing;
+	const progress = voice.isActive ? voice.progress : 0;
+	const currentTime = voice.isActive ? voice.currentTime : 0;
+	const trackRef = useRef<HTMLDivElement>(null);
+	const [dragging, setDragging] = useState(false);
+	const [waveform, setWaveform] = useState<number[]>(
+		() => voiceWaveformCache.get(url) ?? VOICE_WAVEFORM_PLACEHOLDER,
+	);
+
+	useEffect(() => {
+		let cancelled = false;
+		void computeVoiceWaveform(url).then((peaks) => {
+			if (!cancelled && peaks.length) setWaveform(peaks);
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, [url]);
+
+	function fractionFromClientX(clientX: number): number {
+		const el = trackRef.current;
+		if (!el) return 0;
+		const rect = el.getBoundingClientRect();
+		if (!rect.width) return 0;
+		return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
 	}
+
+	// A plain draggable slider, not a <button> — a real <button> can't also
+	// report a continuous drag position cleanly (clicks only fire on
+	// mouseup), and this is the same "grab and swipe to scrub" interaction
+	// as a native range input, not a single-action control.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: voice.onSeek is a fresh closure every render; only `dragging` should start/stop this listener
+	useEffect(() => {
+		if (!dragging) return;
+		function handleMove(event: MouseEvent) {
+			voice.onSeek(fractionFromClientX(event.clientX));
+		}
+		function handleUp() {
+			setDragging(false);
+		}
+		window.addEventListener("mousemove", handleMove);
+		window.addEventListener("mouseup", handleUp);
+		return () => {
+			window.removeEventListener("mousemove", handleMove);
+			window.removeEventListener("mouseup", handleUp);
+		};
+	}, [dragging]);
 
 	return (
 		<div className="bubble-voice">
-			{/* biome-ignore lint/a11y/useMediaCaption: user-recorded chat voice note, no transcript to provide */}
-			<audio
-				ref={audioRef}
-				src={mediaUrl(media.url)}
-				onPlay={() => setPlaying(true)}
-				onPause={() => setPlaying(false)}
-				onEnded={() => {
-					setPlaying(false);
-					setProgress(0);
-					setCurrentTime(0);
-				}}
-				onTimeUpdate={(event) => {
-					const el = event.currentTarget;
-					setCurrentTime(el.currentTime);
-					if (el.duration) setProgress(el.currentTime / el.duration);
-				}}
-			/>
 			<button
 				type="button"
 				className="bubble-voice-play"
-				onClick={togglePlay}
+				onClick={voice.onToggle}
 				aria-label={playing ? "Pause" : "Play"}
 			>
 				{playing ? <Pause size={15} /> : <Play size={15} />}
 			</button>
-			<div className="bubble-voice-track">
+			<div className="bubble-voice-body">
 				<div
-					className="bubble-voice-progress"
-					style={{ width: `${progress * 100}%` }}
-				/>
+					ref={trackRef}
+					className="bubble-voice-waveform"
+					role="slider"
+					aria-label="Seek"
+					aria-valuemin={0}
+					aria-valuemax={100}
+					aria-valuenow={Math.round(progress * 100)}
+					tabIndex={0}
+					onMouseDown={(event) => {
+						setDragging(true);
+						voice.onSeek(fractionFromClientX(event.clientX));
+					}}
+					onKeyDown={(event) => {
+						if (event.key === "ArrowLeft")
+							voice.onSeek(Math.max(0, progress - 0.05));
+						else if (event.key === "ArrowRight")
+							voice.onSeek(Math.min(1, progress + 0.05));
+						else return;
+						event.preventDefault();
+					}}
+				>
+					{waveform.map((peak, index) => {
+						const barPosition = (index + 0.5) / waveform.length;
+						return (
+							<span
+								// biome-ignore lint/suspicious/noArrayIndexKey: bars are a fixed-length, static decode of this one recording, not a reorderable/stateful list
+								key={index}
+								className={`bubble-voice-bar ${barPosition <= progress ? "bubble-voice-bar-played" : ""}`}
+								style={{ height: `${Math.max(12, peak * 100)}%` }}
+							/>
+						);
+					})}
+					<span
+						className="bubble-voice-thumb"
+						style={{ left: `${progress * 100}%` }}
+					/>
+				</div>
+				<div className="bubble-voice-footer">
+					<span className="bubble-voice-time">
+						{formatDuration(
+							Math.round(currentTime > 0 ? currentTime : durationSeconds),
+						)}
+					</span>
+					{voice.isActive && (
+						<button
+							type="button"
+							className="bubble-voice-speed"
+							aria-label="Playback speed"
+							onClick={voice.onCycleRate}
+						>
+							{voice.playbackRate}x
+						</button>
+					)}
+				</div>
 			</div>
-			<span className="bubble-voice-time">
-				{formatDuration(
-					Math.round(currentTime > 0 ? currentTime : durationSeconds),
-				)}
-			</span>
+		</div>
+	);
+}
+
+// Lives outside the message bubble entirely, next to the "..." menu button
+// — not inside the voice player itself — so it reads as a control over the
+// one voice note currently playing (shared across the whole chat, same as
+// speed), not a per-message setting. Opens on hover (a mouse-only
+// affordance) and on click (so touch/keyboard can reach it too); the pop
+// itself is always mounted and just animates its opacity/transform, rather
+// than mounting/unmounting on toggle, so it actually animates open instead
+// of snapping into view.
+function VoiceVolumeControl({
+	volume,
+	onVolumeChange,
+}: {
+	volume: number;
+	onVolumeChange: (volume: number) => void;
+}) {
+	const [open, setOpen] = useState(false);
+	const [dragging, setDragging] = useState(false);
+	const trackRef = useRef<HTMLDivElement>(null);
+	const VolumeIcon = volume === 0 ? VolumeX : volume < 0.5 ? Volume1 : Volume2;
+
+	// A hand-built fader, not a rotated <input type="range"> (what this was
+	// before) — rotating a range input only changes how it's *painted*,
+	// not how the browser's own thumb-dragging math works internally,
+	// which still tracks horizontal pointer movement against the
+	// pre-rotation layout box. Dragging vertically over that doesn't map
+	// to any value change the native widget recognizes, which is why it
+	// couldn't be controlled at all. Built the same way the waveform
+	// scrubber above already is: a plain div, drag tracked via window
+	// listeners so the pointer can leave the track and dragging still
+	// works.
+	function fractionFromClientY(clientY: number): number {
+		const el = trackRef.current;
+		if (!el) return 0;
+		const rect = el.getBoundingClientRect();
+		if (!rect.height) return 0;
+		// Top of the track is max volume, bottom is silent — a fader, not a
+		// left-to-right bar.
+		return Math.max(0, Math.min(1, (rect.bottom - clientY) / rect.height));
+	}
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: onVolumeChange is a fresh closure every render; only `dragging` should start/stop this listener
+	useEffect(() => {
+		if (!dragging) return;
+		function handleMove(event: MouseEvent) {
+			onVolumeChange(fractionFromClientY(event.clientY));
+		}
+		function handleUp() {
+			setDragging(false);
+		}
+		window.addEventListener("mousemove", handleMove);
+		window.addEventListener("mouseup", handleUp);
+		return () => {
+			window.removeEventListener("mousemove", handleMove);
+			window.removeEventListener("mouseup", handleUp);
+		};
+	}, [dragging]);
+
+	return (
+		<div className="message-voice-volume">
+			<button
+				type="button"
+				className="icon-button message-action"
+				aria-label={open ? "Hide volume" : "Show volume"}
+				aria-expanded={open}
+				onClick={() => setOpen((current) => !current)}
+			>
+				<VolumeIcon size={14} />
+			</button>
+			<div
+				className={`message-voice-volume-pop ${open ? "message-voice-volume-pop-open" : ""}`}
+			>
+				<div
+					ref={trackRef}
+					className="message-voice-volume-track"
+					role="slider"
+					aria-label="Volume"
+					aria-valuemin={0}
+					aria-valuemax={100}
+					aria-valuenow={Math.round(volume * 100)}
+					aria-orientation="vertical"
+					tabIndex={0}
+					onMouseDown={(event) => {
+						setDragging(true);
+						onVolumeChange(fractionFromClientY(event.clientY));
+					}}
+					onKeyDown={(event) => {
+						if (event.key === "ArrowUp")
+							onVolumeChange(Math.min(1, volume + 0.05));
+						else if (event.key === "ArrowDown")
+							onVolumeChange(Math.max(0, volume - 0.05));
+						else return;
+						event.preventDefault();
+					}}
+				>
+					<span className="message-voice-volume-groove">
+						<span
+							className="message-voice-volume-fill"
+							style={{ height: `${volume * 100}%` }}
+						/>
+					</span>
+					<span
+						className="message-voice-volume-thumb"
+						style={{ bottom: `${volume * 100}%` }}
+					/>
+				</div>
+			</div>
 		</div>
 	);
 }
@@ -1022,10 +1300,12 @@ function MediaBubble({
 	media,
 	onOpen,
 	onLoad,
+	voice,
 }: {
 	media: UIMedia;
 	onOpen?: () => void;
 	onLoad?: () => void;
+	voice?: VoiceControl;
 }) {
 	const url = mediaUrl(media.url);
 	if (media.kind === "image") {
@@ -1063,8 +1343,31 @@ function MediaBubble({
 			</div>
 		);
 	}
+	// A regular (rectangular) video attachment — a picked/dropped video file,
+	// as opposed to "round_video"'s circular self-recorded message. Same
+	// inline-playable treatment as an image bubble, just a <video> instead
+	// of an <img>.
+	if (media.kind === "video") {
+		return (
+			<div className="bubble-media bubble-media-video">
+				{/* biome-ignore lint/a11y/useMediaCaption: a chat video attachment has no transcript to provide */}
+				<video src={url} playsInline controls onLoadedMetadata={onLoad} />
+				{onOpen && (
+					<button
+						type="button"
+						className="bubble-media-expand"
+						onClick={onOpen}
+						aria-label="View fullscreen"
+					>
+						<Maximize2 size={13} />
+					</button>
+				)}
+			</div>
+		);
+	}
 	if (media.kind === "voice") {
-		return <VoiceBubble media={media} />;
+		if (!voice) return null;
+		return <VoiceBubble media={media} voice={voice} />;
 	}
 	return (
 		<a
@@ -1079,6 +1382,133 @@ function MediaBubble({
 	);
 }
 
+// Walks backward from `endIndex` collecting the contiguous run of image
+// messages sharing its `mediaGroupId` — the whole multi-photo batch, in
+// send order. Non-contiguous (a different message in between) never
+// happens in practice since a batch is sent back-to-back, but the walk
+// stops there anyway rather than assuming.
+function collectMediaGroupBackward(
+	messages: UIMessage[],
+	endIndex: number,
+): UIMessage[] {
+	const groupId = messages[endIndex]?.mediaGroupId;
+	if (!groupId) return [messages[endIndex]];
+	let start = endIndex;
+	while (
+		start > 0 &&
+		messages[start - 1].mediaGroupId === groupId &&
+		messages[start - 1].media?.kind === "image"
+	) {
+		start--;
+	}
+	return messages.slice(start, endIndex + 1);
+}
+
+// Up to this many photo tiles actually show — same WhatsApp convention as
+// everything else here: a 5th+ photo collapses into a "+N" overlay on the
+// last visible tile instead of growing the grid indefinitely.
+const MEDIA_ALBUM_VISIBLE_MAX = 4;
+
+// A multi-photo send (several files picked/dropped at once) renders as one
+// small, uniformly-sized grid instead of N separate full-width bubbles —
+// `sendPendingMedia` in `Home()` is what tags the batch with a shared
+// `mediaGroupId` in the first place; this is purely the display side.
+function MediaAlbumGrid({
+	messages,
+	onOpen,
+	onLoad,
+}: {
+	messages: UIMessage[];
+	onOpen: (messageId: string) => void;
+	onLoad?: () => void;
+}) {
+	const visible = messages.slice(0, MEDIA_ALBUM_VISIBLE_MAX);
+	const hiddenCount = messages.length - visible.length;
+	return (
+		<div
+			className="media-album-grid"
+			data-count={Math.min(visible.length, MEDIA_ALBUM_VISIBLE_MAX)}
+		>
+			{visible.map((item, i) => {
+				const isLastVisible = i === visible.length - 1;
+				const media = item.media;
+				if (!media) return null;
+				return (
+					<button
+						type="button"
+						key={item.id}
+						className="media-album-cell"
+						onClick={() => onOpen(item.id)}
+					>
+						{/* biome-ignore lint/performance/noImgElement: remote, signed, short-lived URL — next/image's optimizer has no use here */}
+						<img
+							src={mediaUrl(media.url)}
+							alt={media.name ?? "Photo"}
+							loading="lazy"
+							onLoad={onLoad}
+						/>
+						{isLastVisible && hiddenCount > 0 ? (
+							<span className="media-album-more">+{hiddenCount}</span>
+						) : (
+							<span className="media-album-size">
+								{formatFileSize(media.size)}
+							</span>
+						)}
+					</button>
+				);
+			})}
+		</div>
+	);
+}
+
+// Uppercase extension (no dot) from a filename, or `null` when there
+// isn't one to show — e.g. a pasted image with no real filename, or a
+// round video/voice note, neither of which has an "extension" concept
+// a user would recognize.
+function fileExtension(name: string | undefined): string | null {
+	if (!name) return null;
+	const dot = name.lastIndexOf(".");
+	if (dot < 0 || dot === name.length - 1) return null;
+	return name.slice(dot + 1).toUpperCase();
+}
+
+// Composer attachment preview's upload spinner — Telegram-style ring
+// drawn around the thumbnail while the file is actually uploading
+// (`fraction` is the real bytes-sent progress from the XHR in
+// api.uploadMedia, not a fake animation).
+function UploadProgressRing({ fraction }: { fraction: number }) {
+	const radius = 15;
+	const circumference = 2 * Math.PI * radius;
+	return (
+		<svg
+			className="pending-media-progress"
+			width="36"
+			height="36"
+			viewBox="0 0 36 36"
+			aria-hidden="true"
+		>
+			<circle
+				className="pending-media-progress-track"
+				cx="18"
+				cy="18"
+				r={radius}
+				fill="none"
+				strokeWidth="3"
+			/>
+			<circle
+				className="pending-media-progress-fill"
+				cx="18"
+				cy="18"
+				r={radius}
+				fill="none"
+				strokeWidth="3"
+				strokeDasharray={circumference}
+				strokeDashoffset={circumference * (1 - fraction)}
+				transform="rotate(-90 18 18)"
+			/>
+		</svg>
+	);
+}
 // Roughly 10 lines of composer text at the app's base font size/line-height
 // before the textarea stops growing and starts scrolling internally.
 // 10 lines at the composer textarea's own line-height (20px) + vertical
@@ -1119,6 +1549,8 @@ export default function Home() {
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [archiveViewOpen, setArchiveViewOpen] = useState(false);
 	const [blockedViewOpen, setBlockedViewOpen] = useState(false);
+	const [groupsChannelsViewOpen, setGroupsChannelsViewOpen] = useState(false);
+	const [createMenuOpen, setCreateMenuOpen] = useState(false);
 	const [savedMessagesPinned, setSavedMessagesPinned] = useState(false);
 	const [mobileListOpen, setMobileListOpen] = useState(false);
 	const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_DEFAULT_WIDTH);
@@ -1133,6 +1565,7 @@ export default function Home() {
 	} | null>(null);
 	const fileInputRef = useRef<HTMLInputElement>(null);
 	const imageInputRef = useRef<HTMLInputElement>(null);
+	const videoInputRef = useRef<HTMLInputElement>(null);
 	const recordingVideoRef = useRef<HTMLVideoElement>(null);
 	const mediaRecorderRef = useRef<MediaRecorder | null>(null);
 	const recordedChunksRef = useRef<Blob[]>([]);
@@ -1156,6 +1589,10 @@ export default function Home() {
 		[],
 	);
 	const [sendingPendingMedia, setSendingPendingMedia] = useState(false);
+	// Real upload-progress fraction (0..1) of whichever file in the pending
+	// batch is uploading right now — see api.uploadMedia's XHR progress
+	// event. Drives the circular ring in the composer's attachment preview.
+	const [uploadProgress, setUploadProgress] = useState(0);
 	const [replyTo, setReplyTo] = useState<UIMessage | null>(null);
 	const [forwarding, setForwarding] = useState<{
 		message: UIMessage;
@@ -1186,6 +1623,36 @@ export default function Home() {
 		"sound" | "ringtone" | "wallpaper" | "accent" | null
 	>(null);
 	const [lightboxId, setLightboxId] = useState<string | null>(null);
+	// Backs a single <audio> element rendered once at the top of the app
+	// (not per-message) so a voice note keeps playing across chat switches
+	// — see the render below and the sidebar mini-player it drives.
+	const [voicePlayback, setVoicePlayback] = useState<{
+		chatId: string;
+		messageId: string;
+		url: string;
+		durationMs: number;
+	} | null>(null);
+	const [voicePlaying, setVoicePlaying] = useState(false);
+	const [voiceProgress, setVoiceProgress] = useState(0);
+	const [voiceCurrentTime, setVoiceCurrentTime] = useState(0);
+	// Carries over from one voice note to the next, same as Telegram/WhatsApp
+	// — picking 1.5x once means every voice note after it plays at 1.5x too,
+	// not just the one you changed it on.
+	const [voicePlaybackRate, setVoicePlaybackRate] = useState(1);
+	// Also carries over between voice notes, same reasoning as the speed.
+	const [voiceVolume, setVoiceVolume] = useState(1);
+	// Whether the currently-playing voice note's own bubble is on screen
+	// right now — drives the sticky "now playing" banner below the chat
+	// header, which should only show up once that bubble has scrolled out
+	// of view (otherwise it'd be a redundant second copy of the same
+	// controls sitting right above the real one).
+	const [voiceMessageVisible, setVoiceMessageVisible] = useState(true);
+	const voiceAudioRef = useRef<HTMLAudioElement>(null);
+	// Seek support for the sticky banner's own track — same drag-anywhere
+	// pattern as the in-bubble waveform and the volume fader, so the
+	// banner is a fully equivalent control, not just a passive readout.
+	const chatVoiceBannerTrackRef = useRef<HTMLDivElement>(null);
+	const [chatVoiceBannerDragging, setChatVoiceBannerDragging] = useState(false);
 	const [messageMenuOpenId, setMessageMenuOpenId] = useState<string | null>(
 		null,
 	);
@@ -1223,7 +1690,9 @@ export default function Home() {
 			.filter(
 				(m): m is UIMessage & { media: UIMedia } =>
 					!!m.media &&
-					(m.media.kind === "image" || m.media.kind === "round_video"),
+					(m.media.kind === "image" ||
+						m.media.kind === "round_video" ||
+						m.media.kind === "video"),
 			)
 			.map((m) => ({
 				id: m.id,
@@ -1370,6 +1839,12 @@ export default function Home() {
 	const blockedUserIds = new Set(session.blockedUsers.map((u) => u.userId));
 	const blockedChats = conversations
 		.filter((c) => !c.isSelf && blockedUserIds.has(c.otherUserId))
+		.filter(
+			(c) => !trimmedQuery || c.name.toLowerCase().includes(trimmedQuery),
+		);
+
+	const groupsAndChannels = conversations
+		.filter((c) => c.isGroup || c.isChannel)
 		.filter(
 			(c) => !trimmedQuery || c.name.toLowerCase().includes(trimmedQuery),
 		);
@@ -1612,6 +2087,17 @@ export default function Home() {
 		chatId: string;
 		messageCount: number;
 	} | null>(null);
+	// Remembers each chat's reading position (the message currently at the
+	// top of the viewport), `null` meaning "was at the bottom" — kept
+	// continuously up to date from `handleMessageScroll` rather than
+	// captured once at the moment of switching away, since by the time any
+	// code could react to `activeId` actually changing, the scroll
+	// container's content has already been replaced with the new chat's
+	// messages (same shared DOM node, no per-chat unmount to hook a
+	// "before you leave" moment onto). Read back in the `isFreshView`
+	// branch below, the same way Telegram returns you to where you were
+	// instead of always snapping to the latest message.
+	const chatScrollMemoryRef = useRef<Map<string, string | null>>(new Map());
 	// Whether the view should keep snapping to the latest message as the
 	// scroll container's content grows. An image/video bubble has ~0 height
 	// until its bytes finish loading, so the effect below can decide "we're
@@ -1627,9 +2113,32 @@ export default function Home() {
 	// image/video *inside* that same prepended batch can keep re-correcting
 	// via `handleMediaLoad` (see `topAnchorRef`'s own comment).
 	const pendingTopRestoreRef = useRef(false);
+	// Synchronous gate on "a top-load is in flight" — a React state flag
+	// isn't enough here: IntersectionObserver (and a fast scrollbar drag)
+	// can fire several times in the same tick, before a setState-driven
+	// re-render would ever make a state-based check see the update. A ref
+	// is read/written immediately, so only the first of a burst gets
+	// through. `loadingOlder` (state) still exists, purely to drive the
+	// "Loading older messages…" label — it never gates anything.
+	const loadingOlderTriggerRef = useRef(false);
+	const topSentinelRef = useRef<HTMLDivElement>(null);
 	const [loadingOlder, setLoadingOlder] = useState(false);
 	const [newBelowCount, setNewBelowCount] = useState(0);
 	const [scrolledUp, setScrolledUp] = useState(false);
+
+	// The first message whose bottom edge hasn't scrolled past the top of
+	// the viewport — i.e. whatever the user is currently reading.
+	function findTopVisibleMessageId(): string | null {
+		const el = messageScrollRef.current;
+		if (!el) return null;
+		const containerTop = el.getBoundingClientRect().top;
+		for (const node of el.querySelectorAll<HTMLElement>("[data-message-id]")) {
+			if (node.getBoundingClientRect().bottom > containerTop) {
+				return node.dataset.messageId ?? null;
+			}
+		}
+		return null;
+	}
 
 	// Records `messageId`'s current on-screen position so `restoreTopAnchor`
 	// can put it back there later, after content is inserted above it.
@@ -1667,8 +2176,12 @@ export default function Home() {
 		anchor.top = newTop;
 	}
 
+	// Layout effect, not a plain effect: this must land *before* the browser
+	// paints, or the jumped-to-top view flashes on screen for a frame before
+	// being corrected — exactly the kind of visible "bounce" a scrollHeight-
+	// diff fix running a tick late would produce.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: restoreTopAnchor is a plain function redeclared every render, not state — depending on active (which actually changes) is what should drive this effect
-	useEffect(() => {
+	useLayoutEffect(() => {
 		const el = messageScrollRef.current;
 		if (!el || !active) return;
 
@@ -1690,12 +2203,25 @@ export default function Home() {
 			previous?.chatId !== active.id ||
 			(previous.messageCount === 0 && active.messages.length > 0);
 		if (isFreshView) {
-			// Just switched conversations, or this one's history just
-			// finished its first load — jump straight to the latest message.
-			el.scrollTop = el.scrollHeight;
+			// Just switched conversations, or this one's history just finished
+			// its first load — return to wherever the user was last reading in
+			// this chat (see chatScrollMemoryRef), or the latest message if
+			// they'd never left this chat scrolled up, or this is the first
+			// time it's been opened this session.
+			const remembered = chatScrollMemoryRef.current.get(active.id) ?? null;
+			const rememberedNode = remembered
+				? el.querySelector<HTMLElement>(`[data-message-id="${remembered}"]`)
+				: null;
+			if (rememberedNode) {
+				rememberedNode.scrollIntoView({ block: "start" });
+				stickToBottomRef.current = false;
+				setScrolledUp(true);
+			} else {
+				el.scrollTop = el.scrollHeight;
+				stickToBottomRef.current = true;
+				setScrolledUp(false);
+			}
 			setNewBelowCount(0);
-			setScrolledUp(false);
-			stickToBottomRef.current = true;
 			lastBottomScrollRef.current = {
 				chatId: active.id,
 				messageCount: active.messages.length,
@@ -1736,21 +2262,110 @@ export default function Home() {
 		});
 	}
 
+	// Purely bottom-tracking now — triggering the older-history fetch is the
+	// IntersectionObserver effect below's job, not this handler's. A scroll
+	// *position* threshold checked on every scroll event re-fires on every
+	// pixel a fast scrollbar drag produces; an intersection *transition*
+	// fires once when the sentinel actually crosses into view, which is
+	// what made that old approach bounce under a fast drag.
 	function handleMessageScroll(event: UIEvent<HTMLDivElement>) {
 		const el = event.currentTarget;
 		const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 150;
 		stickToBottomRef.current = nearBottom;
 		setScrolledUp(!nearBottom);
 		if (nearBottom) setNewBelowCount(0);
-		if (!active || loadingOlder || !active.hasMoreHistory || el.scrollTop > 80)
-			return;
-		captureTopAnchor();
-		pendingTopRestoreRef.current = true;
-		setLoadingOlder(true);
-		void session
-			.loadOlderMessages(active.id)
-			.finally(() => setLoadingOlder(false));
+		if (active) {
+			chatScrollMemoryRef.current.set(
+				active.id,
+				nearBottom ? null : findTopVisibleMessageId(),
+			);
+		}
 	}
+
+	// Loads the next page of history the moment a sentinel element pinned to
+	// the top of the loaded messages scrolls into view — the same pattern
+	// Telegram Web and virtually every production infinite-scroll-up feed
+	// use, instead of polling `scrollTop` on every scroll event. Re-observes
+	// whenever the chat or its `hasMoreHistory` flag changes; disconnects on
+	// cleanup so a stale observer never fires into an unmounted chat.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: captureTopAnchor is a plain function redeclared every render, not state — depending on active/loadOlderMessages (which actually change) is what should drive this effect
+	useEffect(() => {
+		const root = messageScrollRef.current;
+		const sentinel = topSentinelRef.current;
+		if (!root || !sentinel || !active?.hasMoreHistory) return;
+		const chatId = active.id;
+		const observer = new IntersectionObserver(
+			(entries) => {
+				if (!entries[0]?.isIntersecting) return;
+				if (loadingOlderTriggerRef.current) return;
+				loadingOlderTriggerRef.current = true;
+				captureTopAnchor();
+				pendingTopRestoreRef.current = true;
+				setLoadingOlder(true);
+				void session.loadOlderMessages(chatId).finally(() => {
+					loadingOlderTriggerRef.current = false;
+					setLoadingOlder(false);
+				});
+			},
+			// Fires a bit before the sentinel is actually on screen, so the
+			// next page is already loading by the time the user reaches it.
+			{ root, rootMargin: "300px 0px 0px 0px" },
+		);
+		observer.observe(sentinel);
+		return () => observer.disconnect();
+	}, [active, session.loadOlderMessages]);
+
+	// Tracks whether the currently-playing voice note's own bubble is on
+	// screen, so the sticky banner (rendered further down) only shows up
+	// once it's scrolled out of view. Re-observes whenever the playing
+	// message or chat changes; if the bubble isn't in the DOM at all (its
+	// page of history hasn't loaded), that counts as "not visible" — the
+	// banner shows and its jump-back click already knows how to find it.
+	useEffect(() => {
+		const root = messageScrollRef.current;
+		if (!root || !voicePlayback || voicePlayback.chatId !== active?.id) {
+			setVoiceMessageVisible(true);
+			return;
+		}
+		const target = root.querySelector<HTMLElement>(
+			`[data-message-id="${voicePlayback.messageId}"]`,
+		);
+		if (!target) {
+			setVoiceMessageVisible(false);
+			return;
+		}
+		const observer = new IntersectionObserver(
+			(entries) => setVoiceMessageVisible(entries[0]?.isIntersecting ?? false),
+			{ root, threshold: 0 },
+		);
+		observer.observe(target);
+		return () => observer.disconnect();
+	}, [voicePlayback, active?.id]);
+
+	function chatVoiceBannerFraction(clientX: number): number {
+		const el = chatVoiceBannerTrackRef.current;
+		if (!el) return 0;
+		const rect = el.getBoundingClientRect();
+		if (!rect.width) return 0;
+		return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+	}
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: seekVoicePlayback is a plain function redeclared every render, not state — only `chatVoiceBannerDragging` should start/stop this listener
+	useEffect(() => {
+		if (!chatVoiceBannerDragging) return;
+		function handleMove(event: MouseEvent) {
+			seekVoicePlayback(chatVoiceBannerFraction(event.clientX));
+		}
+		function handleUp() {
+			setChatVoiceBannerDragging(false);
+		}
+		window.addEventListener("mousemove", handleMove);
+		window.addEventListener("mouseup", handleUp);
+		return () => {
+			window.removeEventListener("mousemove", handleMove);
+			window.removeEventListener("mouseup", handleUp);
+		};
+	}, [chatVoiceBannerDragging]);
 
 	function jumpToBottom() {
 		const el = messageScrollRef.current;
@@ -1824,6 +2439,18 @@ export default function Home() {
 		if (!pendingMedia || !active) return;
 		const queue = [pendingMedia, ...pendingMediaQueue];
 		const formattedCaption = trimFormattedText(draft);
+		// Multiple files picked at once get tagged with one shared group id so
+		// the renderer can show them as a single WhatsApp-style grid instead of
+		// N separate bubbles — a single file stays ungrouped (undefined), same
+		// as before this existed. Doesn't need to be a "real" server ID, just
+		// unique per batch, so a random 64-bit-safe value is fine.
+		const mediaGroupId =
+			queue.length > 1
+				? String(
+						BigInt(Date.now()) * 1000n +
+							BigInt(Math.floor(Math.random() * 1000)),
+					)
+				: undefined;
 		setSendingPendingMedia(true);
 		try {
 			for (let i = 0; i < queue.length; i++) {
@@ -1836,6 +2463,7 @@ export default function Home() {
 				} else {
 					blob = item.blob;
 				}
+				setUploadProgress(0);
 				const result = await session.sendMediaMessage(
 					active.id,
 					item.kind,
@@ -1848,6 +2476,8 @@ export default function Home() {
 						name: item.name,
 						durationMs: item.durationMs,
 						replyToId: isLast ? replyTo?.id : undefined,
+						mediaGroupId,
+						onProgress: setUploadProgress,
 					},
 				);
 				if (!result.ok) {
@@ -1869,6 +2499,7 @@ export default function Home() {
 			setMediaError("Could not send that");
 		} finally {
 			setSendingPendingMedia(false);
+			setUploadProgress(0);
 		}
 	}
 
@@ -1892,7 +2523,7 @@ export default function Home() {
 
 	function handleFilePicked(
 		event: ChangeEvent<HTMLInputElement>,
-		kind: "file" | "image",
+		kind: "file" | "image" | "video",
 	) {
 		const files = [...(event.target.files ?? [])];
 		event.target.value = "";
@@ -1902,7 +2533,10 @@ export default function Home() {
 			source: "blob",
 			blob: file,
 			name: file.name,
-			previewUrl: kind === "image" ? URL.createObjectURL(file) : undefined,
+			previewUrl:
+				kind === "image" || kind === "video"
+					? URL.createObjectURL(file)
+					: undefined,
 		}));
 		// Revoke whatever was already queued before replacing it wholesale —
 		// same cleanup rule as a single replacePendingMedia, just for every
@@ -2161,6 +2795,86 @@ export default function Home() {
 		setTimeout(() => el.classList.remove("message-highlight"), 1200);
 	}
 
+	// Loads a (possibly new) voice note into the single shared <audio>
+	// element and plays it, or just toggles play/pause if it's already the
+	// one loaded — called from both the message bubble and the sidebar
+	// mini-player, so either control works regardless of which chat is open.
+	function toggleVoicePlayback(
+		chatId: string,
+		messageId: string,
+		url: string,
+		durationMs: number,
+	) {
+		const audio = voiceAudioRef.current;
+		if (!audio) return;
+		if (voicePlayback?.messageId === messageId) {
+			if (voicePlaying) audio.pause();
+			else void audio.play();
+			return;
+		}
+		// Swapping `src` and calling `.play()` must happen synchronously,
+		// right here inside the click handler's own call stack — doing it a
+		// tick later in an effect breaks the browser's "called from a user
+		// gesture" chain that autoplay policies require, so the very first
+		// play on a given message silently no-ops. A second click then
+		// "works" only because it hits the branch above instead, whose
+		// `.play()` *is* still directly inside the click handler.
+		audio.src = url;
+		audio.currentTime = 0;
+		audio.playbackRate = voicePlaybackRate;
+		audio.volume = voiceVolume;
+		void audio.play();
+		setVoiceProgress(0);
+		setVoiceCurrentTime(0);
+		setVoicePlayback({ chatId, messageId, url, durationMs });
+	}
+
+	function stopVoicePlayback() {
+		const audio = voiceAudioRef.current;
+		if (audio) {
+			audio.pause();
+			audio.currentTime = 0;
+		}
+		setVoicePlayback(null);
+		setVoicePlaying(false);
+		setVoiceProgress(0);
+		setVoiceCurrentTime(0);
+	}
+
+	const VOICE_PLAYBACK_SPEEDS = [0.5, 1, 1.5, 2];
+
+	// Cycles 0.5x → 1x → 1.5x → 2x → back to 0.5x, Telegram/WhatsApp-style —
+	// applies instantly to whatever's currently loaded, and sticks for the
+	// next voice note too (see voicePlaybackRate's own comment).
+	function cycleVoicePlaybackRate() {
+		const currentIndex = VOICE_PLAYBACK_SPEEDS.indexOf(voicePlaybackRate);
+		const next =
+			VOICE_PLAYBACK_SPEEDS[(currentIndex + 1) % VOICE_PLAYBACK_SPEEDS.length];
+		setVoicePlaybackRate(next);
+		const audio = voiceAudioRef.current;
+		if (audio) audio.playbackRate = next;
+	}
+
+	// Jumps the currently-loaded voice note to `fraction` (0..1) of its
+	// length — lets the track itself act as a scrubber, not just a readout.
+	function seekVoicePlayback(fraction: number) {
+		const audio = voiceAudioRef.current;
+		if (!audio || !voicePlayback) return;
+		const duration = (voicePlayback.durationMs ?? 0) / 1000 || audio.duration;
+		if (!duration) return;
+		const next = Math.max(0, Math.min(duration, fraction * duration));
+		audio.currentTime = next;
+		setVoiceCurrentTime(next);
+		setVoiceProgress(next / duration);
+	}
+
+	function setVoicePlaybackVolume(volume: number) {
+		const clamped = Math.max(0, Math.min(1, volume));
+		setVoiceVolume(clamped);
+		const audio = voiceAudioRef.current;
+		if (audio) audio.volume = clamped;
+	}
+
 	// Clicking "Forwarded from X" jumps to (or starts) a direct chat with
 	// that original sender — reuses the existing chat if one's already open
 	// locally, otherwise goes through the normal lookup+create flow.
@@ -2301,6 +3015,62 @@ export default function Home() {
 
 	return (
 		<main className="app-frame">
+			{/* biome-ignore lint/a11y/useMediaCaption: user-recorded chat voice notes, no transcript to provide */}
+			<audio
+				ref={voiceAudioRef}
+				hidden
+				onPlay={() => setVoicePlaying(true)}
+				onPause={() => setVoicePlaying(false)}
+				onEnded={() => {
+					setVoicePlaying(false);
+					setVoiceProgress(0);
+					setVoiceCurrentTime(0);
+					// Auto-advance to the next voice message in the same chat,
+					// the way Telegram plays a run of voice notes back to back
+					// instead of stopping after each one. `voicePlayback` (not
+					// `active`) is the source of truth for which chat/message
+					// just finished — playback keeps going even after the
+					// user has switched to a different chat.
+					if (!voicePlayback) return;
+					const conversation = session.conversations.find(
+						(c) => c.id === voicePlayback.chatId,
+					);
+					const messages = conversation?.messages ?? [];
+					const currentIndex = messages.findIndex(
+						(m) => m.id === voicePlayback.messageId,
+					);
+					if (currentIndex === -1) return;
+					const next = messages
+						.slice(currentIndex + 1)
+						.find((m) => m.media?.kind === "voice");
+					if (next?.media) {
+						toggleVoicePlayback(
+							voicePlayback.chatId,
+							next.id,
+							mediaUrl(next.media.url),
+							next.media.durationMs ?? 0,
+						);
+					}
+				}}
+				onTimeUpdate={(event) => {
+					const el = event.currentTarget;
+					setVoiceCurrentTime(el.currentTime);
+					// Prefer the known recording length (from the message's own
+					// media metadata) over `el.duration` — a freshly loaded
+					// MediaRecorder-produced voice note (webm/opus) commonly
+					// reports `duration` as `Infinity` until it's been played
+					// through (or seeked) once, which silently zeroes out
+					// `currentTime / duration` for the entire first playback.
+					// That's exactly "progress never shows the first time, but
+					// does the second" — by the second play, the element's own
+					// duration has since resolved, masking the same bug.
+					const knownDuration = (voicePlayback?.durationMs ?? 0) / 1000;
+					const duration = knownDuration || el.duration;
+					if (duration && Number.isFinite(duration)) {
+						setVoiceProgress(el.currentTime / duration);
+					}
+				}}
+			/>
 			<header className="app-header">
 				<button
 					type="button"
@@ -2333,6 +3103,7 @@ export default function Home() {
 					className={`icon-button ${archiveViewOpen ? "settings-trigger-active" : ""}`}
 					onClick={() => {
 						setBlockedViewOpen(false);
+						setGroupsChannelsViewOpen(false);
 						setArchiveViewOpen((open) => !open);
 					}}
 					aria-label="Archived chats"
@@ -2345,6 +3116,7 @@ export default function Home() {
 					className={`icon-button ${blockedViewOpen ? "settings-trigger-active" : ""}`}
 					onClick={() => {
 						setArchiveViewOpen(false);
+						setGroupsChannelsViewOpen(false);
 						setBlockedViewOpen((open) => !open);
 					}}
 					aria-label="Blocked chats"
@@ -2354,27 +3126,16 @@ export default function Home() {
 				</button>
 				<button
 					type="button"
-					className={`icon-button ${creatingGroupOpen ? "settings-trigger-active" : ""}`}
+					className={`icon-button ${groupsChannelsViewOpen ? "settings-trigger-active" : ""}`}
 					onClick={() => {
-						setCreateGroupError(null);
-						setCreatingGroupOpen(true);
+						setArchiveViewOpen(false);
+						setBlockedViewOpen(false);
+						setGroupsChannelsViewOpen((open) => !open);
 					}}
-					aria-label="Create group"
-					title="Create group"
+					aria-label="Groups and channels"
+					title="Groups and channels"
 				>
 					<UserPlus size={19} />
-				</button>
-				<button
-					type="button"
-					className={`icon-button ${creatingChannelOpen ? "settings-trigger-active" : ""}`}
-					onClick={() => {
-						setCreateChannelError(null);
-						setCreatingChannelOpen(true);
-					}}
-					aria-label="Create channel"
-					title="Create channel"
-				>
-					<Radio size={19} />
 				</button>
 				<div className="header-actions-right">
 					<button
@@ -2451,7 +3212,7 @@ export default function Home() {
 						)}
 					</label>
 
-					{(archiveViewOpen || blockedViewOpen) && (
+					{(archiveViewOpen || blockedViewOpen || groupsChannelsViewOpen) && (
 						<div className="sidebar-section-heading">
 							<button
 								type="button"
@@ -2459,140 +3220,285 @@ export default function Home() {
 								onClick={() => {
 									setArchiveViewOpen(false);
 									setBlockedViewOpen(false);
+									setGroupsChannelsViewOpen(false);
 								}}
 								aria-label="Back"
 							>
 								<ArrowLeft size={16} />
 								<span>
-									{archiveViewOpen ? "Archived chats" : "Blocked chats"}
+									{archiveViewOpen
+										? "Archived chats"
+										: blockedViewOpen
+											? "Blocked chats"
+											: "Groups & channels"}
 								</span>
 							</button>
+							{groupsChannelsViewOpen && (
+								<div className="chat-menu-wrap">
+									<button
+										type="button"
+										className="icon-button"
+										aria-label="New group or channel"
+										title="New group or channel"
+										onClick={() => setCreateMenuOpen((open) => !open)}
+									>
+										<Plus size={18} />
+									</button>
+									{createMenuOpen && (
+										<>
+											<button
+												type="button"
+												className="chat-menu-backdrop"
+												aria-label="Close menu"
+												onClick={() => setCreateMenuOpen(false)}
+											/>
+											<div className="chat-menu">
+												<button
+													type="button"
+													onClick={() => {
+														setCreateMenuOpen(false);
+														setCreateGroupError(null);
+														setCreatingGroupOpen(true);
+													}}
+												>
+													<UserPlus size={14} />
+													New group
+												</button>
+												<button
+													type="button"
+													onClick={() => {
+														setCreateMenuOpen(false);
+														setCreateChannelError(null);
+														setCreatingChannelOpen(true);
+													}}
+												>
+													<Radio size={14} />
+													New channel
+												</button>
+											</div>
+										</>
+									)}
+								</div>
+							)}
 						</div>
 					)}
 
 					<div className="conversation-list">
-						{archiveViewOpen || blockedViewOpen ? (
+						{archiveViewOpen || blockedViewOpen || groupsChannelsViewOpen ? (
 							<>
-								{(archiveViewOpen ? archivedChats : blockedChats).length ===
-									0 && (
+								{(archiveViewOpen
+									? archivedChats
+									: blockedViewOpen
+										? blockedChats
+										: groupsAndChannels
+								).length === 0 && (
 									<p className="empty-results">
 										{trimmedQuery
 											? t.noResults
 											: archiveViewOpen
 												? "No archived chats"
-												: "No blocked chats"}
+												: blockedViewOpen
+													? "No blocked chats"
+													: "No groups or channels yet"}
 									</p>
 								)}
-								{(archiveViewOpen ? archivedChats : blockedChats).map(
-									(conversation) => (
-										<button
-											key={conversation.id}
-											type="button"
-											className={`conversation ${activeId === conversation.id ? "conversation-active" : ""}`}
-											onClick={() => selectConversation(conversation.id)}
+								{(archiveViewOpen
+									? archivedChats
+									: blockedViewOpen
+										? blockedChats
+										: groupsAndChannels
+								).map((conversation) => (
+									<button
+										key={conversation.id}
+										type="button"
+										className={`conversation ${activeId === conversation.id ? "conversation-active" : ""}`}
+										onClick={() => selectConversation(conversation.id)}
+									>
+										<span
+											className={`avatar avatar-${conversation.color} ${conversation.isSelf ? "avatar-saved" : ""}`}
 										>
-											<span
-												className={`avatar avatar-${conversation.color} ${conversation.isSelf ? "avatar-saved" : ""}`}
-											>
-												{conversation.isSelf ? (
-													<Bookmark size={16} />
-												) : (
-													conversation.avatar
-												)}
+											{conversation.isSelf ? (
+												<Bookmark size={16} />
+											) : (
+												conversation.avatar
+											)}
+										</span>
+										<span className="conversation-copy">
+											<span className="conversation-name">
+												{conversation.isSelf
+													? "Saved Messages"
+													: conversation.name}
 											</span>
-											<span className="conversation-copy">
-												<span className="conversation-name">
-													{conversation.isSelf
-														? "Saved Messages"
-														: conversation.name}
-												</span>
-												<span className="conversation-preview">
-													{conversation.preview}
-												</span>
+											<span className="conversation-preview">
+												{conversation.preview}
 											</span>
-										</button>
-									),
-								)}
+										</span>
+									</button>
+								))}
 							</>
 						) : (
 							<>
 								{filtered.length === 0 && (
 									<p className="empty-results">{t.noResults}</p>
 								)}
-								{filtered.map((conversation, index) => (
-									<div key={conversation.id}>
-										{!query && savedPinned && index === 0 && (
-											<p className="list-kicker">{t.pinned}</p>
-										)}
-										<button
-											type="button"
-											className={`conversation ${activeId === conversation.id ? "conversation-active" : ""}`}
-											onClick={() => selectConversation(conversation.id)}
-										>
-											<span
-												className={`avatar avatar-${conversation.color} ${conversation.isSelf ? "avatar-saved" : ""}`}
+								{filtered.map((conversation, index) => {
+									const isVoiceHere = voicePlayback?.chatId === conversation.id;
+									const voiceRemainingSeconds = isVoiceHere
+										? Math.max(
+												0,
+												Math.round(
+													(voicePlayback?.durationMs ?? 0) / 1000 -
+														voiceCurrentTime,
+												),
+											)
+										: 0;
+									return (
+										<div key={conversation.id}>
+											{!query && savedPinned && index === 0 && (
+												<p className="list-kicker">{t.pinned}</p>
+											)}
+											{/* A <div>, not a <button> — isVoiceHere renders real nested
+											    <button>s (play/pause, stop) for the mini-player, and a
+											    <button> cannot contain another <button> (invalid HTML,
+											    breaks hydration). role="button" + tabIndex + onKeyDown
+											    keep it keyboard-operable like the native element it is
+											    standing in for. */}
+											{/* biome-ignore lint/a11y/useSemanticElements: cannot be a real <button> — it has to contain nested <button>s (see comment above) */}
+											<div
+												role="button"
+												tabIndex={0}
+												className={`conversation ${activeId === conversation.id ? "conversation-active" : ""} ${isVoiceHere ? "conversation-voice-playing" : ""}`}
+												onClick={() => selectConversation(conversation.id)}
+												onKeyDown={(event) => {
+													if (event.key !== "Enter" && event.key !== " ")
+														return;
+													event.preventDefault();
+													selectConversation(conversation.id);
+												}}
 											>
-												{!conversation.isSelf && conversation.avatarUrl ? (
-													// biome-ignore lint/performance/noImgElement: server-optimized, cache-friendly avatar URL — next/image's optimizer has no use here
-													<img src={conversation.avatarUrl} alt="" />
-												) : conversation.isSelf ? (
-													<Bookmark size={16} />
-												) : (
-													conversation.avatar
-												)}
-												{!conversation.isSelf &&
-													!conversation.isGroup &&
-													conversation.status === "online" && (
-														<i className="online-dot" />
+												<span
+													className={`avatar avatar-${conversation.color} ${conversation.isSelf ? "avatar-saved" : ""}`}
+												>
+													{isVoiceHere ? (
+														<button
+															type="button"
+															className="conversation-voice-toggle"
+															aria-label={
+																voicePlaying
+																	? "Pause voice message"
+																	: "Play voice message"
+															}
+															onClick={(event) => {
+																event.stopPropagation();
+																const audio = voiceAudioRef.current;
+																if (!audio) return;
+																if (voicePlaying) audio.pause();
+																else void audio.play();
+															}}
+														>
+															{voicePlaying ? (
+																<Pause size={16} />
+															) : (
+																<Play size={16} />
+															)}
+														</button>
+													) : !conversation.isSelf && conversation.avatarUrl ? (
+														// biome-ignore lint/performance/noImgElement: server-optimized, cache-friendly avatar URL — next/image's optimizer has no use here
+														<img src={conversation.avatarUrl} alt="" />
+													) : conversation.isSelf ? (
+														<Bookmark size={16} />
+													) : (
+														conversation.avatar
 													)}
-											</span>
-											<span className="conversation-copy">
-												<span className="conversation-name">
-													{conversation.isSelf
-														? "Saved Messages"
-														: conversation.name}
+													{!isVoiceHere &&
+														!conversation.isSelf &&
+														!conversation.isGroup &&
+														conversation.status === "online" && (
+															<i className="online-dot" />
+														)}
 												</span>
-												{session.call.chatId === conversation.id &&
-												session.call.status !== "idle" ? (
-													<span className="conversation-calling">
-														<Phone size={11} />
-														{session.call.status === "incoming"
-															? "Incoming call"
-															: session.call.status === "outgoing"
-																? "Calling…"
-																: "On call"}
+												<span className="conversation-copy">
+													<span className="conversation-name">
+														{conversation.isSelf
+															? "Saved Messages"
+															: conversation.name}
 													</span>
-												) : conversation.partnerTyping ? (
-													<span className="conversation-typing">
-														{t.typing}
-														<span className="conversation-typing-dots">
-															<i />
-															<i />
-															<i />
+													{isVoiceHere ? (
+														<span className="conversation-voice-label">
+															<Mic size={11} />
+															Voice message
 														</span>
-													</span>
-												) : (
-													<span className="conversation-preview">
-														{matchedMessageSnippet(conversation) ??
-															conversation.preview}
-													</span>
-												)}
-											</span>
-											<span className="conversation-meta">
-												<span className="conversation-time">
-													{conversation.time}
+													) : session.call.chatId === conversation.id &&
+														session.call.status !== "idle" ? (
+														<span className="conversation-calling">
+															<Phone size={11} />
+															{session.call.status === "incoming"
+																? "Incoming call"
+																: session.call.status === "outgoing"
+																	? "Calling…"
+																	: "On call"}
+														</span>
+													) : conversation.partnerTyping ? (
+														<span className="conversation-typing">
+															{t.typing}
+															<span className="conversation-typing-dots">
+																<i />
+																<i />
+																<i />
+															</span>
+														</span>
+													) : (
+														<span className="conversation-preview">
+															{matchedMessageSnippet(conversation) ??
+																conversation.preview}
+														</span>
+													)}
 												</span>
-												{conversation.unreadCount > 0 && (
-													<span className="unread-count">
-														{conversation.unreadCount > 99
-															? "99+"
-															: conversation.unreadCount}
+												<span className="conversation-meta">
+													{isVoiceHere ? (
+														<>
+															<span className="conversation-voice-remaining">
+																-{formatDuration(voiceRemainingSeconds)}
+															</span>
+															<button
+																type="button"
+																className="conversation-voice-stop"
+																aria-label="Stop voice message"
+																onClick={(event) => {
+																	event.stopPropagation();
+																	stopVoicePlayback();
+																}}
+															>
+																<X size={14} />
+															</button>
+														</>
+													) : (
+														<>
+															<span className="conversation-time">
+																{conversation.time}
+															</span>
+															{conversation.unreadCount > 0 && (
+																<span className="unread-count">
+																	{conversation.unreadCount > 99
+																		? "99+"
+																		: conversation.unreadCount}
+																</span>
+															)}
+														</>
+													)}
+												</span>
+												{isVoiceHere && (
+													<span className="conversation-voice-track">
+														<span
+															className="conversation-voice-progress"
+															style={{ width: `${voiceProgress * 100}%` }}
+														/>
 													</span>
 												)}
-											</span>
-										</button>
-									</div>
-								))}
+											</div>
+										</div>
+									);
+								})}
 								{globalResults.length > 0 && (
 									<>
 										<p className="list-kicker">{t.globalSearch}</p>
@@ -2979,11 +3885,70 @@ export default function Home() {
 								)
 							)}
 
+							{voicePlayback &&
+								active &&
+								voicePlayback.chatId === active.id &&
+								!voiceMessageVisible && (
+									<div className="chat-voice-banner">
+										<button
+											type="button"
+											className="chat-voice-banner-jump"
+											aria-label="Jump to message"
+											onClick={() => scrollToMessage(voicePlayback.messageId)}
+										>
+											<Mic size={14} />
+										</button>
+										<div
+											ref={chatVoiceBannerTrackRef}
+											className="chat-voice-banner-track"
+											role="slider"
+											aria-label="Seek"
+											aria-valuemin={0}
+											aria-valuemax={100}
+											aria-valuenow={Math.round(voiceProgress * 100)}
+											tabIndex={0}
+											onMouseDown={(event) => {
+												setChatVoiceBannerDragging(true);
+												seekVoicePlayback(
+													chatVoiceBannerFraction(event.clientX),
+												);
+											}}
+											onKeyDown={(event) => {
+												if (event.key === "ArrowLeft")
+													seekVoicePlayback(Math.max(0, voiceProgress - 0.05));
+												else if (event.key === "ArrowRight")
+													seekVoicePlayback(Math.min(1, voiceProgress + 0.05));
+												else return;
+												event.preventDefault();
+											}}
+										>
+											<span className="chat-voice-banner-groove">
+												<span
+													className="chat-voice-banner-fill"
+													style={{ width: `${voiceProgress * 100}%` }}
+												/>
+											</span>
+										</div>
+										<span className="chat-voice-banner-time">
+											{formatDuration(Math.round(voiceCurrentTime))}
+										</span>
+										<button
+											type="button"
+											className="icon-button"
+											aria-label="Stop voice message"
+											onClick={stopVoicePlayback}
+										>
+											<X size={14} />
+										</button>
+									</div>
+								)}
+
 							<div
 								className="message-scroll"
 								ref={messageScrollRef}
 								onScroll={handleMessageScroll}
 							>
+								<div ref={topSentinelRef} className="message-top-sentinel" />
 								{loadingOlder && (
 									<p className="loading-older">Loading older messages…</p>
 								)}
@@ -3068,6 +4033,25 @@ export default function Home() {
 													);
 												}
 												const previous = active.messages[index - 1];
+												const next = active.messages[index + 1];
+												// A multi-photo batch (several files sent together,
+												// see `sendPendingMedia`) shares one mediaGroupId —
+												// every message but the LAST in that contiguous run
+												// renders as nothing here; the last one renders the
+												// whole batch as one album grid below, the same way
+												// its caption/reply already lives on the last message
+												// of the batch (see sendPendingMedia's `isLast`).
+												const isGroupedImage =
+													message.media?.kind === "image" &&
+													!!message.mediaGroupId;
+												const isGroupMiddle =
+													isGroupedImage &&
+													next?.mediaGroupId === message.mediaGroupId &&
+													next?.media?.kind === "image";
+												if (isGroupMiddle) return null;
+												const mediaGroup = isGroupedImage
+													? collectMediaGroupBackward(active.messages, index)
+													: null;
 												// A channel is a single broadcast stream, not a
 												// 2-way conversation — every post (including the
 												// posting admin's own) renders in the same
@@ -3080,7 +4064,14 @@ export default function Home() {
 												const showAvatar =
 													!renderAsMine && (!previous || previous.fromMe);
 												const actions = !message.deleted && (
-													<div className="message-actions chat-menu-wrap">
+													<div className="message-actions">
+														{message.media?.kind === "voice" &&
+															voicePlayback?.messageId === message.id && (
+																<VoiceVolumeControl
+																	volume={voiceVolume}
+																	onVolumeChange={setVoicePlaybackVolume}
+																/>
+															)}
 														<button
 															type="button"
 															className="icon-button message-action"
@@ -3094,14 +4085,14 @@ export default function Home() {
 															<MoreHorizontal size={14} />
 														</button>
 														{messageMenuOpenId === message.id && (
-															<>
+															<div className="modal-overlay">
 																<button
 																	type="button"
 																	className="chat-menu-backdrop"
 																	aria-label="Close menu"
 																	onClick={() => setMessageMenuOpenId(null)}
 																/>
-																<div className="chat-menu">
+																<div className="chat-menu message-menu-card">
 																	<button
 																		type="button"
 																		onClick={() => {
@@ -3181,7 +4172,7 @@ export default function Home() {
 																		</button>
 																	)}
 																</div>
-															</>
+															</div>
 														)}
 													</div>
 												);
@@ -3263,14 +4254,53 @@ export default function Home() {
 																					</span>
 																				</button>
 																			)}
-																			{message.media && (
-																				<MediaBubble
-																					media={message.media}
-																					onOpen={() =>
-																						setLightboxId(message.id)
-																					}
+																			{message.media &&
+																			mediaGroup &&
+																			mediaGroup.length > 1 ? (
+																				<MediaAlbumGrid
+																					messages={mediaGroup}
+																					onOpen={(id) => setLightboxId(id)}
 																					onLoad={handleMediaLoad}
 																				/>
+																			) : (
+																				message.media && (
+																					<MediaBubble
+																						media={message.media}
+																						onOpen={() =>
+																							setLightboxId(message.id)
+																						}
+																						onLoad={handleMediaLoad}
+																						voice={
+																							message.media.kind === "voice"
+																								? {
+																										isActive:
+																											voicePlayback?.messageId ===
+																											message.id,
+																										playing: voicePlaying,
+																										progress: voiceProgress,
+																										currentTime:
+																											voiceCurrentTime,
+																										playbackRate:
+																											voicePlaybackRate,
+																										onToggle: () =>
+																											toggleVoicePlayback(
+																												active.id,
+																												message.id,
+																												mediaUrl(
+																													message.media?.url ??
+																														"",
+																												),
+																												message.media
+																													?.durationMs ?? 0,
+																											),
+																										onSeek: seekVoicePlayback,
+																										onCycleRate:
+																											cycleVoicePlaybackRate,
+																									}
+																								: undefined
+																						}
+																					/>
+																				)
 																			)}
 																			{message.text && (
 																				<FormattedText text={message.text} />
@@ -3369,43 +4399,58 @@ export default function Home() {
 										)}
 										{pendingMedia && (
 											<div className="pending-media-bar">
-												{pendingMedia.kind === "voice" &&
-												pendingMedia.previewUrl ? (
-													<>
-														<span className="pending-media-icon">
-															<Mic size={18} />
-														</span>
-														{/** biome-ignore lint/a11y/useMediaCaption: a self-recorded voice message has no caption track to attach */}
-														<audio
-															src={pendingMedia.previewUrl}
-															className="pending-media-audio"
-															controls
-														/>
-													</>
-												) : pendingMedia.previewUrl ? (
-													pendingMedia.kind === "round_video" ? (
-														// biome-ignore lint/a11y/useMediaCaption: a self-recorded round video has no caption track to attach
-														<video
-															src={pendingMedia.previewUrl}
-															className="pending-media-thumb pending-media-thumb-video"
-															controls
-															playsInline
-														/>
-													) : (
-														// biome-ignore lint/performance/noImgElement: local object URL / remote preview thumbnail, next/image's optimizer has no use here
-														<img
-															src={pendingMedia.previewUrl}
-															alt=""
-															className="pending-media-thumb"
-														/>
-													)
-												) : (
-													<span className="pending-media-icon">
-														{pendingMedia.kind === "voice" ? (
-															<Mic size={18} />
+												<div className="pending-media-thumb-wrap">
+													{pendingMedia.kind === "voice" &&
+													pendingMedia.previewUrl ? (
+														<>
+															<span className="pending-media-icon">
+																<Mic size={18} />
+															</span>
+															{/** biome-ignore lint/a11y/useMediaCaption: a self-recorded voice message has no caption track to attach */}
+															<audio
+																src={pendingMedia.previewUrl}
+																className="pending-media-audio"
+																controls
+															/>
+														</>
+													) : pendingMedia.previewUrl ? (
+														pendingMedia.kind === "round_video" ||
+														pendingMedia.kind === "video" ? (
+															// biome-ignore lint/a11y/useMediaCaption: a self-recorded/picked video has no caption track to attach
+															<video
+																src={pendingMedia.previewUrl}
+																className={
+																	pendingMedia.kind === "round_video"
+																		? "pending-media-thumb pending-media-thumb-video"
+																		: "pending-media-thumb"
+																}
+																controls
+																playsInline
+															/>
 														) : (
-															<Paperclip size={18} />
-														)}
+															// biome-ignore lint/performance/noImgElement: local object URL / remote preview thumbnail, next/image's optimizer has no use here
+															<img
+																src={pendingMedia.previewUrl}
+																alt=""
+																className="pending-media-thumb"
+															/>
+														)
+													) : (
+														<span className="pending-media-icon">
+															{pendingMedia.kind === "voice" ? (
+																<Mic size={18} />
+															) : (
+																<Paperclip size={18} />
+															)}
+														</span>
+													)}
+												</div>
+												{sendingPendingMedia && (
+													<UploadProgressRing fraction={uploadProgress} />
+												)}
+												{fileExtension(pendingMedia.name) && (
+													<span className="pending-media-ext">
+														{fileExtension(pendingMedia.name)}
 													</span>
 												)}
 												{pendingMedia.kind !== "voice" && (
@@ -3516,6 +4561,14 @@ export default function Home() {
 											className="composer-hidden-input"
 											onChange={(event) => handleFilePicked(event, "image")}
 										/>
+										<input
+											ref={videoInputRef}
+											type="file"
+											multiple
+											accept="video/*"
+											className="composer-hidden-input"
+											onChange={(event) => handleFilePicked(event, "video")}
+										/>
 										<form className="composer" onSubmit={sendMessage}>
 											<div className="chat-menu-wrap">
 												<button
@@ -3548,6 +4601,16 @@ export default function Home() {
 															>
 																<Image size={15} />
 																{t.photo}
+															</button>
+															<button
+																type="button"
+																onClick={() => {
+																	setAttachMenuOpen(false);
+																	videoInputRef.current?.click();
+																}}
+															>
+																<Video size={15} />
+																{t.sendVideo}
 															</button>
 															<button
 																type="button"

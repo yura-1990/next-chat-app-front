@@ -331,7 +331,7 @@ textarea:focus-visible {
 .sidebar-section-heading {
 	display: flex;
 	align-items: center;
-	justify-content: flex-start;
+	justify-content: space-between;
 	padding: 0 10px 10px;
 	font-size: calc(13px * var(--text-scale, 1));
 	font-weight: 700;
@@ -339,9 +339,10 @@ textarea:focus-visible {
 
 .sidebar-section-heading-button {
 	display: flex;
+	min-width: 0;
+	flex: 1 1 auto;
 	align-items: center;
 	gap: 8px;
-	width: 100%;
 	padding: 0;
 	color: inherit;
 	background: none;
@@ -542,6 +543,79 @@ textarea:focus-visible {
 	animation: calling-pulse 1.1s ease-in-out infinite;
 }
 
+.conversation-voice-playing {
+	background: var(--accent-wash);
+}
+
+.conversation-voice-toggle {
+	display: grid;
+	width: 100%;
+	height: 100%;
+	place-items: center;
+	color: #fff;
+	background: var(--accent);
+	border: 0;
+	border-radius: 50%;
+	cursor: pointer;
+}
+
+.conversation-voice-label {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	color: var(--accent);
+	font-size: calc(11px * var(--text-scale, 1));
+	font-weight: 650;
+}
+
+.conversation-voice-remaining {
+	flex: 0 0 auto;
+	color: var(--accent);
+	font-variant-numeric: tabular-nums;
+	font-size: calc(10.5px * var(--text-scale, 1));
+	font-weight: 650;
+	white-space: nowrap;
+}
+
+.conversation-voice-stop {
+	display: grid;
+	width: 22px;
+	height: 22px;
+	flex: 0 0 auto;
+	place-items: center;
+	color: var(--subtle);
+	background: none;
+	border: 0;
+	border-radius: 50%;
+	cursor: pointer;
+}
+
+.conversation-voice-stop:hover {
+	color: var(--ink);
+	background: var(--panel-muted);
+}
+
+.conversation-voice-track {
+	position: absolute;
+	right: 10px;
+	bottom: 4px;
+	left: 65px;
+	height: 3px;
+	background: color-mix(in srgb, var(--ink), transparent 85%);
+	border-radius: 3px;
+	overflow: hidden;
+}
+
+.conversation-voice-progress {
+	position: absolute;
+	top: 0;
+	left: 0;
+	height: 100%;
+	background: var(--accent);
+	border-radius: 3px;
+	transition: width 150ms linear;
+}
+
 @keyframes calling-pulse {
 	0%,
 	100% {
@@ -641,6 +715,71 @@ textarea:focus-visible {
 }
 
 .pinned-message-count {
+	flex: 0 0 auto;
+	color: var(--muted);
+	font-size: calc(11px * var(--text-scale, 1));
+	font-variant-numeric: tabular-nums;
+}
+
+/* A "now playing" bar for the chat currently open, when a voice note is
+   playing in it — scroll-spy back to that message by clicking it, so a
+   voice note started far up a long thread stays reachable/controllable
+   (and its progress visible) without having to scroll back to find it. */
+.chat-voice-banner {
+	display: flex;
+	flex: 0 0 auto;
+	align-items: center;
+	gap: 8px;
+	padding: 7px 14px;
+	color: var(--accent);
+	background: var(--panel-muted);
+	border-bottom: 1px solid var(--line);
+}
+
+.chat-voice-banner-jump {
+	display: grid;
+	flex: 0 0 auto;
+	place-items: center;
+	color: inherit;
+	background: none;
+	border: 0;
+	cursor: pointer;
+}
+
+/* Padded (not a fixed thin `height`) so the click/drag target is well
+   past the visible groove's own 4px — same reasoning, and the same
+   box-sizing: border-box pitfall to avoid, as the in-bubble waveform and
+   the volume fader: fight a fixed height against real padding on the
+   *same* box and the browser collapses the content to satisfy the
+   padding, which is what made earlier versions of these controls
+   invisible. The groove is a separate inner element instead. */
+.chat-voice-banner-track {
+	display: flex;
+	align-items: center;
+	flex: 1 1 auto;
+	padding: 8px 0;
+	cursor: pointer;
+}
+
+.chat-voice-banner-groove {
+	position: relative;
+	width: 100%;
+	height: 4px;
+	background: color-mix(in srgb, var(--ink), transparent 85%);
+	border-radius: 3px;
+	overflow: hidden;
+}
+
+.chat-voice-banner-fill {
+	position: absolute;
+	top: 0;
+	left: 0;
+	height: 100%;
+	background: var(--accent);
+	border-radius: 3px;
+}
+
+.chat-voice-banner-time {
 	flex: 0 0 auto;
 	color: var(--muted);
 	font-size: calc(11px * var(--text-scale, 1));
@@ -1164,10 +1303,32 @@ textarea:focus-visible {
 	font-size: calc(11px * var(--text-scale, 1));
 }
 
+/* The per-message "..." menu, shown centered as a dialog (inside
+   .modal-overlay) instead of a corner dropdown — a dropdown anchored to
+   the message row can run off-screen or get clipped by the scrollable
+   message list when the chat area is small; a centered dialog never can.
+   Reuses .chat-menu's own look, just dropped out of its absolute/anchored
+   positioning so the surrounding grid can center it like any other modal
+   card. */
+.message-menu-card {
+	position: static;
+}
+
 .message-scroll {
 	flex: 1;
 	padding: 25px 2% 22px;
 	overflow-y: auto;
+	/* The browser's own automatic scroll anchoring (the default everywhere
+	   `overflow-anchor` isn't set) tries to do exactly what
+	   captureTopAnchor/restoreTopAnchor already do by hand below — keep
+	   whatever's on screen in place when content is inserted above it —
+	   just with a cruder heuristic (whichever element happens to be
+	   nearest the top) instead of a specific tracked message. With both
+	   active at once, a single prepend gets corrected for *twice*,
+	   overshooting and snapping back: exactly the "bounces, especially
+	   scrolling up" symptom. Disabling the native one here leaves the
+	   deliberate, message-precise correction as the only one running. */
+	overflow-anchor: none;
 	background-color: var(--panel-raised);
 	scrollbar-color: var(--subtle) transparent;
 	scrollbar-width: thin;
@@ -1295,6 +1456,13 @@ textarea:focus-visible {
 	font-size: calc(10px * var(--text-scale, 1));
 }
 
+/* Invisible marker pinned to the top of the loaded message list — purely
+   an IntersectionObserver target (see the effect in app/page.tsx), never
+   meant to take up visual space or be seen. */
+.message-top-sentinel {
+	height: 1px;
+}
+
 .message-stack {
 	display: flex;
 	width: 100%;
@@ -1312,6 +1480,9 @@ textarea:focus-visible {
 .message-actions {
 	display: flex;
 	flex: 0 0 auto;
+	flex-direction: column;
+	align-items: center;
+	gap: 4px;
 	align-self: center;
 }
 
@@ -1557,6 +1728,79 @@ textarea:focus-visible {
 	border-radius: 7px;
 }
 
+/* A multi-photo send (several files picked at once — see `sendPendingMedia`
+   /`MediaAlbumGrid` in page.tsx) renders as one small, uniformly-sized grid
+   instead of N full-width bubbles, same convention WhatsApp uses: 2 side by
+   side, 3/4 as an even grid, 5+ collapses the last tile into a "+N" overlay.
+   `data-count` picks the column layout; cells are always square (aspect-ratio)
+   so every tile reads as the same size regardless of the source photo's own
+   dimensions. */
+.media-album-grid {
+	display: grid;
+	gap: 2px;
+	width: 260px;
+	border-radius: 7px;
+	overflow: hidden;
+}
+
+.media-album-grid[data-count="1"] {
+	grid-template-columns: 1fr;
+}
+
+.media-album-grid[data-count="2"],
+.media-album-grid[data-count="4"] {
+	grid-template-columns: 1fr 1fr;
+}
+
+.media-album-grid[data-count="3"] {
+	grid-template-columns: 1fr 1fr 1fr;
+}
+
+.media-album-cell {
+	position: relative;
+	display: block;
+	aspect-ratio: 1 / 1;
+	padding: 0;
+	margin: 0;
+	background: var(--panel-muted);
+	border: 0;
+	cursor: pointer;
+}
+
+.media-album-cell img {
+	display: block;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+
+.media-album-size,
+.media-album-more {
+	position: absolute;
+	right: 4px;
+	bottom: 4px;
+	padding: 1px 5px;
+	border-radius: 5px;
+	background: color-mix(in srgb, black, transparent 40%);
+	color: white;
+	font-size: calc(10px * var(--text-scale, 1));
+	font-variant-numeric: tabular-nums;
+	line-height: 1.4;
+}
+
+.media-album-more {
+	inset: 0;
+	right: auto;
+	bottom: auto;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 0;
+	background: color-mix(in srgb, black, transparent 55%);
+	font-size: calc(18px * var(--text-scale, 1));
+	font-weight: 600;
+}
+
 .bubble-round-video {
 	position: relative;
 	width: 220px;
@@ -1587,6 +1831,23 @@ textarea:focus-visible {
 	height: 100%;
 	object-fit: cover;
 	border-radius: 50%;
+}
+
+/* A regular (rectangular) picked/dropped video attachment — same footprint
+   as an image bubble (.bubble-media-image img's own max-width/max-height),
+   just not forced into round_video's circular crop. */
+.bubble-media-video {
+	position: relative;
+	max-width: 260px;
+	max-height: 320px;
+	cursor: default;
+}
+
+.bubble-media-video video {
+	display: block;
+	width: 100%;
+	max-height: 320px;
+	border-radius: 7px;
 }
 
 .bubble-media-file {
@@ -1626,8 +1887,22 @@ textarea:focus-visible {
 	display: flex;
 	align-items: center;
 	gap: 9px;
-	min-width: 190px;
+	min-width: 210px;
 	padding: 4px 2px;
+}
+
+/* An explicit `width`, not just a higher `max-width` cap — the bubble
+   otherwise shrink-wraps to its content (the waveform's own intrinsic
+   size), so capping alone doesn't make it actually reach 90%, only
+   permits it to if something forces it wider. A voice note's waveform
+   reads better with more horizontal room than a line of text needs, so
+   it's sized to most of the available thread width instead of the
+   smaller cap every other bubble kind shares. Specificity (not source
+   order) is what wins here over the base `.message-bubble` rule, since
+   this is two classes on the same element. */
+.message-bubble.bubble-media-voice {
+	width: min(90%, 520px);
+	max-width: min(90%, 520px);
 }
 
 .bubble-voice-play {
@@ -1648,26 +1923,86 @@ textarea:focus-visible {
 	background: #fff;
 }
 
-.bubble-voice-track {
-	position: relative;
-	height: 3px;
+.bubble-voice-body {
+	display: flex;
+	min-width: 0;
 	flex: 1 1 auto;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.bubble-voice-top {
+	display: flex;
+	min-width: 0;
+	align-items: center;
+	gap: 4px;
+}
+
+/* A real (decoded-from-the-recording) waveform, not a flat bar — bars
+   before the playhead are "played", the rest aren't. Height comes from
+   each bar's own peak via an inline style; this just lays them out. */
+.bubble-voice-waveform {
+	position: relative;
+	display: flex;
+	min-width: 0;
+	flex: 1 1 auto;
+	align-items: center;
+	height: 30px;
+	/* Grows the click/touch/drag target past the bars' own height, like a
+	   native <input type="range">'s hit area — vertical padding only, so
+	   it never fights the fixed `height` above under this app's global
+	   `box-sizing: border-box` the way the old flat track once did. */
+	padding: 5px 0;
+	cursor: pointer;
+}
+
+.bubble-voice-bar {
+	flex: 1 1 0;
+	margin-right: 2px;
+	/* Lets every click/drag pass straight through to .bubble-voice-waveform
+	   (the actual seek target) instead of being absorbed by whichever bar
+	   happens to sit under the pointer — each bar is otherwise its own
+	   hit-testable element, same reasoning as the thumb below. */
+	pointer-events: none;
 	background: color-mix(in srgb, currentColor, transparent 80%);
-	border-radius: 3px;
-	overflow: hidden;
+	border-radius: 1px;
 }
 
-.bubble-voice-progress {
-	position: absolute;
-	top: 0;
-	left: 0;
-	height: 100%;
+.bubble-voice-bar:last-child {
+	margin-right: 0;
+}
+
+.bubble-voice-bar-played {
 	background: var(--accent);
-	border-radius: 3px;
 }
 
-.bubble-mine .bubble-voice-progress {
+.bubble-mine .bubble-voice-bar-played {
 	background: #fff;
+}
+
+.bubble-voice-thumb {
+	position: absolute;
+	top: 50%;
+	width: 10px;
+	height: 10px;
+	margin-left: -5px;
+	background: var(--accent);
+	border: 2px solid var(--panel-raised);
+	border-radius: 50%;
+	transform: translateY(-50%);
+	pointer-events: none;
+}
+
+.bubble-mine .bubble-voice-thumb {
+	background: #fff;
+	border-color: var(--outgoing);
+}
+
+.bubble-voice-footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
 }
 
 .bubble-voice-time {
@@ -1679,6 +2014,133 @@ textarea:focus-visible {
 
 .bubble-mine .bubble-voice-time {
 	color: color-mix(in srgb, white, transparent 25%);
+}
+
+/* Lives outside the message bubble, beside the "..." menu button — see
+   VoiceVolumeControl's own comment for why. */
+.message-voice-volume {
+	position: relative;
+	display: flex;
+	align-items: center;
+}
+
+/* Always mounted (not conditionally rendered), toggled purely by this
+   class — a hard show/hide would just snap into view with no transition
+   to animate. Starts shifted down and scaled slightly, settling into
+   place on open, the same "pop in" motion as this app's other small
+   floating menus. `pointer-events` keeps it from intercepting
+   clicks/hover while invisible, since opacity alone doesn't. */
+.message-voice-volume-pop {
+	position: absolute;
+	/* Flush against the button (no gap) on purpose — a gap here is a dead
+	   zone the mouse has to cross to get from the icon to the slider,
+	   which is neither the icon nor the pop, so it isn't part of either
+	   one's hover region: `onMouseLeave` on the wrapper fires the instant
+	   the cursor passes through it, closing the pop before the slider can
+	   ever be reached. */
+	bottom: 100%;
+	left: 50%;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 30px;
+	height: 92px;
+	padding: 10px 0;
+	background: var(--panel-raised);
+	border-radius: 14px;
+	box-shadow: var(--shadow);
+	opacity: 0;
+	transition:
+		opacity 140ms ease,
+		transform 140ms ease;
+	transform: translate(-50%, 4px) scale(0.9);
+	transform-origin: bottom center;
+	pointer-events: none;
+}
+
+.message-voice-volume-pop-open {
+	opacity: 1;
+	transform: translate(-50%, 0) scale(1);
+	pointer-events: auto;
+}
+
+/* A hand-built vertical fader (drag up = louder), not a rotated <input
+   type="range"> — rotating one only changes how it's *painted*; the
+   browser's own thumb-dragging math still tracks horizontal pointer
+   movement against the pre-rotation layout box, so dragging vertically
+   over it never mapped to a value change at all. Same track+fill+thumb
+   shape as the waveform scrubber above, just vertical. */
+.message-voice-volume-track {
+	position: relative;
+	display: flex;
+	justify-content: center;
+	width: 24px;
+	height: 100%;
+	cursor: pointer;
+}
+
+.message-voice-volume-groove {
+	position: relative;
+	width: 4px;
+	height: 100%;
+	background: color-mix(in srgb, var(--ink), transparent 85%);
+	border-radius: 3px;
+	overflow: hidden;
+}
+
+.message-voice-volume-fill {
+	position: absolute;
+	bottom: 0;
+	left: 0;
+	width: 100%;
+	background: var(--accent);
+	border-radius: 3px;
+}
+
+.message-voice-volume-thumb {
+	position: absolute;
+	left: 50%;
+	width: 11px;
+	height: 11px;
+	margin-left: -5.5px;
+	background: var(--accent);
+	border: 2px solid var(--panel-raised);
+	border-radius: 50%;
+	box-shadow: 0 1px 3px rgb(0 0 0 / 25%);
+	transform: translateY(50%);
+	pointer-events: none;
+}
+
+.message-voice-volume-track:focus-visible .message-voice-volume-thumb {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+.bubble-voice-speed {
+	flex: 0 0 auto;
+	padding: 3px 7px;
+	color: var(--accent);
+	background: color-mix(in srgb, var(--accent), transparent 88%);
+	border: 0;
+	border-radius: 10px;
+	font-size: calc(10px * var(--text-scale, 1));
+	font-weight: 700;
+	font-variant-numeric: tabular-nums;
+	cursor: pointer;
+	transition: background-color 120ms ease;
+}
+
+.bubble-voice-speed:hover {
+	background: color-mix(in srgb, var(--accent), transparent 78%);
+}
+
+.bubble-mine .bubble-voice-speed {
+	color: #fff;
+	background: rgb(255 255 255 / 20%);
+}
+
+.bubble-mine .bubble-voice-speed:hover {
+	background: rgb(255 255 255 / 30%);
 }
 
 .typing-row {
@@ -2043,6 +2505,49 @@ textarea:focus-visible {
 	color: var(--accent);
 	background: var(--panel-muted);
 	border-radius: 6px;
+}
+
+/* Just a sizing/positioning context for the thumb/icon it wraps — the ring
+   below is absolutely centered over whichever one rendered (a 38px icon or
+   a 64px video thumb), so this never changes layout on its own. */
+.pending-media-thumb-wrap {
+	position: relative;
+	display: inline-flex;
+	flex: 0 0 auto;
+}
+
+/* Telegram-style upload spinner: a real progress ring (see
+   UploadProgressRing in page.tsx — driven by the XHR's actual bytes-sent
+   fraction, not a fake animation), dimmed backdrop behind it so the ring
+   reads clearly over a bright photo thumbnail. */
+.pending-media-progress {
+	position: absolute;
+	top: 50%;
+	left: 50%;
+	transform: translate(-50%, -50%);
+	border-radius: 50%;
+	background: color-mix(in srgb, black, transparent 35%);
+}
+
+.pending-media-progress-track {
+	stroke: color-mix(in srgb, white, transparent 65%);
+}
+
+.pending-media-progress-fill {
+	stroke: var(--accent);
+	stroke-linecap: round;
+	transition: stroke-dashoffset 0.15s linear;
+}
+
+.pending-media-ext {
+	flex: 0 0 auto;
+	padding: 2px 6px;
+	border-radius: 5px;
+	background: var(--panel-muted);
+	color: var(--accent);
+	font-size: calc(10px * var(--text-scale, 1));
+	font-weight: 700;
+	letter-spacing: 0.02em;
 }
 
 .pending-media-label {
@@ -2948,6 +3453,17 @@ textarea:focus-visible {
 	height: 100%;
 	background: rgb(255 255 255 / 15%);
 	border-radius: 50%;
+}
+
+/* A regular (rectangular) video's thumbnail — same muted fill as the round
+   video's circular one, but matching the square-ish thumb shape, with an
+   icon instead of staying blank (there's no round-video-style "obviously a
+   video" circle cue to rely on here). */
+.lightbox-thumb-video-placeholder-rect {
+	display: grid;
+	place-items: center;
+	color: white;
+	border-radius: 6px;
 }
 
 .lightbox-thumb:hover {
