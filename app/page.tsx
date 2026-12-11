@@ -26,6 +26,7 @@ import {
 	Image,
 	Italic,
 	Languages,
+	Lock,
 	LogOut,
 	Maximize2,
 	Menu,
@@ -86,6 +87,9 @@ import { CreateGroupDialog } from "@/components/CreateGroupDialog";
 import { EmojiGifPicker } from "@/components/EmojiGifPicker";
 import { ForwardDialog } from "@/components/ForwardDialog";
 import { LanguageDialog } from "@/components/LanguageDialog";
+import { LockRecoveryDialog } from "@/components/LockRecoveryDialog";
+import { LockScreen } from "@/components/LockScreen";
+import { LockSetupDialog } from "@/components/LockSetupDialog";
 import { MediaLightbox } from "@/components/MediaLightbox";
 import {
 	RichTextEditor,
@@ -127,6 +131,7 @@ import {
 	type TextAlign,
 	trimFormattedText,
 } from "@/lib/chat/textFormat";
+import { useAppLock } from "@/lib/chat/useAppLock";
 import type {
 	UIConversation,
 	UIMedia,
@@ -1526,6 +1531,11 @@ const SIDEBAR_COLLAPSE_THRESHOLD = 110;
 
 export default function Home() {
 	const session = useChatSession();
+	const lock = useAppLock({
+		token: session.session?.token ?? null,
+		lockEnabled: session.myProfile.lockEnabled,
+		onForceLogout: session.logout,
+	});
 	const [activeId, setActiveId] = useState<string | null>(null);
 	const [navBackId, setNavBackId] = useState<string | null>(null);
 	const [query, setQuery] = useState("");
@@ -1616,6 +1626,8 @@ export default function Home() {
 	const [groupMemberQuery, setGroupMemberQuery] = useState("");
 	const [languageDialogOpen, setLanguageDialogOpen] = useState(false);
 	const [accountDialogOpen, setAccountDialogOpen] = useState(false);
+	const [lockDialogOpen, setLockDialogOpen] = useState(false);
+	const [lockRecoveryOpen, setLockRecoveryOpen] = useState(false);
 	const [avatarCarouselMediaId, setAvatarCarouselMediaId] = useState<
 		string | null
 	>(null);
@@ -3007,6 +3019,17 @@ export default function Home() {
 				error={session.authError}
 				onRegister={session.register}
 				onLogin={session.login}
+			/>
+		);
+	}
+
+	if (lock.locked) {
+		return (
+			<LockScreen
+				attemptsRemaining={lock.attemptsRemaining}
+				lockedUntil={lock.lockedUntil}
+				onSubmit={lock.verify}
+				onForgotPasscode={() => setLockRecoveryOpen(true)}
 			/>
 		);
 	}
@@ -5018,6 +5041,24 @@ export default function Home() {
 							<button
 								type="button"
 								className="settings-field settings-field-button"
+								onClick={() => setLockDialogOpen(true)}
+							>
+								<span className="settings-field-label">
+									<span className="settings-field-icon">
+										<Lock size={15} />
+									</span>
+									<span className="settings-field-text">
+										<strong>App Lock</strong>
+										<small>
+											{session.myProfile.lockEnabled ? "On" : "Off"}
+										</small>
+									</span>
+								</span>
+								<ChevronRight size={16} className="settings-field-chevron" />
+							</button>
+							<button
+								type="button"
+								className="settings-field settings-field-button"
 								onClick={() => setActiveSettingsPicker("accent")}
 							>
 								<span className="settings-field-label">
@@ -5119,6 +5160,21 @@ export default function Home() {
 					onSetBio={session.setMyBio}
 					onOpenCarousel={(mediaId) => setAvatarCarouselMediaId(mediaId)}
 					onClose={() => setAccountDialogOpen(false)}
+				/>
+			)}
+			{lockDialogOpen && (
+				<LockSetupDialog
+					token={me.token}
+					lockEnabled={session.myProfile.lockEnabled}
+					email={session.myProfile.email}
+					onChanged={() => void session.refreshMyProfile()}
+					onClose={() => setLockDialogOpen(false)}
+				/>
+			)}
+			{lockRecoveryOpen && (
+				<LockRecoveryDialog
+					onDone={() => setLockRecoveryOpen(false)}
+					onClose={() => setLockRecoveryOpen(false)}
 				/>
 			)}
 			{avatarCarouselMediaId && (

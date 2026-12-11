@@ -367,7 +367,15 @@ export function useChatSession() {
 		handle: string | null;
 		bio: string | null;
 		avatarUrl: string | null;
-	}>({ handle: null, bio: null, avatarUrl: null });
+		lockEnabled: boolean;
+		email: string | null;
+	}>({
+		handle: null,
+		bio: null,
+		avatarUrl: null,
+		lockEnabled: false,
+		email: null,
+	});
 
 	const clientRef = useRef<GatewayClient | null>(null);
 	const loadedChatsRef = useRef<Set<string>>(new Set());
@@ -559,7 +567,13 @@ export function useChatSession() {
 		if (!session) return;
 		try {
 			const me = await api.getMe(session.token);
-			setMyProfile({ handle: me.handle, bio: me.bio, avatarUrl: me.avatarUrl });
+			setMyProfile({
+				handle: me.handle,
+				bio: me.bio,
+				avatarUrl: me.avatarUrl,
+				lockEnabled: me.lockEnabled,
+				email: me.email,
+			});
 		} catch {
 			// non-critical — stays stale until the next refresh
 		}
@@ -1268,7 +1282,13 @@ export function useChatSession() {
 		setConversations({});
 		setOrder([]);
 		setBlockedUsers([]);
-		setMyProfile({ handle: null, bio: null, avatarUrl: null });
+		setMyProfile({
+			handle: null,
+			bio: null,
+			avatarUrl: null,
+			lockEnabled: false,
+			email: null,
+		});
 		loadedChatsRef.current.clear();
 		loadingOlderRef.current.clear();
 		for (const timeout of Object.values(typingTimeoutsRef.current))
@@ -2085,6 +2105,7 @@ export function useChatSession() {
 		findChannelByHandle,
 		joinChannel,
 		myProfile,
+		refreshMyProfile,
 		setMyHandle,
 		setMyBio,
 		uploadMyAvatar,
