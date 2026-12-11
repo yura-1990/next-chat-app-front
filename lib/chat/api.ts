@@ -469,6 +469,8 @@ export type MyProfile = {
 	handle: string | null;
 	bio: string | null;
 	avatarUrl: string | null;
+	lockEnabled: boolean;
+	email: string | null;
 };
 
 export async function getMe(token: string): Promise<MyProfile> {
@@ -478,6 +480,8 @@ export async function getMe(token: string): Promise<MyProfile> {
 		handle: string | null;
 		bio: string | null;
 		avatar_url: string | null;
+		lock_enabled: boolean;
+		email: string | null;
 	};
 	return {
 		userId: body.user_id,
@@ -485,6 +489,8 @@ export async function getMe(token: string): Promise<MyProfile> {
 		handle: body.handle,
 		bio: body.bio,
 		avatarUrl: body.avatar_url ? mediaUrl(body.avatar_url) : null,
+		lockEnabled: body.lock_enabled,
+		email: body.email,
 	};
 }
 
@@ -506,6 +512,14 @@ export async function setBio(token: string, bio: string | null): Promise<void> {
 		method: "POST",
 		token,
 		body: JSON.stringify({ bio }),
+	});
+}
+
+export async function setEmail(token: string, email: string): Promise<void> {
+	await request("/account/email", {
+		method: "PATCH",
+		token,
+		body: JSON.stringify({ email }),
 	});
 }
 
