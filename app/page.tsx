@@ -3023,14 +3023,30 @@ export default function Home() {
 		);
 	}
 
+	// Lock state not resolved yet (first `/me` hasn't come back) — render
+	// nothing rather than either the chat UI or a passcode prompt the user
+	// may never have set.
+	if (session.myProfile.lockEnabled === null) {
+		return null;
+	}
+
 	if (lock.locked) {
 		return (
-			<LockScreen
-				attemptsRemaining={lock.attemptsRemaining}
-				lockedUntil={lock.lockedUntil}
-				onSubmit={lock.verify}
-				onForgotPasscode={() => setLockRecoveryOpen(true)}
-			/>
+			<>
+				<LockScreen
+					attemptsRemaining={lock.attemptsRemaining}
+					lockedUntil={lock.lockedUntil}
+					onSubmit={lock.verify}
+					onForgotPasscode={() => setLockRecoveryOpen(true)}
+					onLogout={session.logout}
+				/>
+				{lockRecoveryOpen && (
+					<LockRecoveryDialog
+						onDone={() => setLockRecoveryOpen(false)}
+						onClose={() => setLockRecoveryOpen(false)}
+					/>
+				)}
+			</>
 		);
 	}
 
@@ -5165,16 +5181,11 @@ export default function Home() {
 			{lockDialogOpen && (
 				<LockSetupDialog
 					token={me.token}
-					lockEnabled={session.myProfile.lockEnabled}
+					lockEnabled={session.myProfile.lockEnabled ?? false}
 					email={session.myProfile.email}
 					onChanged={() => void session.refreshMyProfile()}
+					onForceLogout={session.logout}
 					onClose={() => setLockDialogOpen(false)}
-				/>
-			)}
-			{lockRecoveryOpen && (
-				<LockRecoveryDialog
-					onDone={() => setLockRecoveryOpen(false)}
-					onClose={() => setLockRecoveryOpen(false)}
 				/>
 			)}
 			{avatarCarouselMediaId && (

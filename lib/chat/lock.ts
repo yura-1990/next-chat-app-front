@@ -112,6 +112,26 @@ export async function disableLock(
 	return toLockOutcome(body);
 }
 
+// The backend requires and verifies `current_passcode` through the same
+// shared attempt counter as `/verify`/`/disable` whenever the lock is
+// already on — otherwise a bearer token alone could repoint the recovery
+// email without ever guessing the passcode.
+export async function setRecoveryEmail(
+	token: string,
+	email: string,
+	currentPasscode?: string,
+): Promise<LockOutcome> {
+	const body = (await request("/account/email", {
+		method: "PATCH",
+		token,
+		body: JSON.stringify({
+			email,
+			current_passcode: currentPasscode ?? null,
+		}),
+	})) as Parameters<typeof toLockOutcome>[0];
+	return toLockOutcome(body);
+}
+
 export async function requestLockRecovery(email: string): Promise<void> {
 	await request("/security/lock/recovery/request", {
 		method: "POST",

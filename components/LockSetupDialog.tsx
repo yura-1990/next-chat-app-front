@@ -2,16 +2,24 @@
 
 import { X } from "lucide-react";
 import { useState } from "react";
-import { setEmail as apiSetEmail } from "@/lib/chat/api";
-import { disableLock, type LockOutcome, setupLock } from "@/lib/chat/lock";
+import {
+	ApiError,
+	disableLock,
+	type LockOutcome,
+	setRecoveryEmail,
+	setupLock,
+} from "@/lib/chat/lock";
 
 type Props = {
 	token: string;
 	lockEnabled: boolean;
 	email: string | null;
 	onChanged: (lockEnabled: boolean) => void;
+	onForceLogout: () => void;
 	onClose: () => void;
 };
+
+const GENERIC_ERROR = "Something went wrong — try again.";
 
 function describeOutcome(outcome: LockOutcome): string {
 	if (outcome.ok) return "";
@@ -33,6 +41,7 @@ export function LockSetupDialog({
 	lockEnabled,
 	email,
 	onChanged,
+	onForceLogout,
 	onClose,
 }: Props) {
 	// First-time setup fields.
@@ -55,9 +64,23 @@ export function LockSetupDialog({
 
 	// Recovery email field.
 	const [emailInput, setEmailInput] = useState(email ?? "");
+	const [currentForEmail, setCurrentForEmail] = useState("");
 	const [emailError, setEmailError] = useState<string | null>(null);
 	const [emailSaved, setEmailSaved] = useState(false);
 	const [emailBusy, setEmailBusy] = useState(false);
+
+	// A `force_logout` outcome means the shared attempt counter just hit
+	// its limit from a current-passcode check in one of these forms — the
+	// same consequence `/verify` on the main lock screen has, so this
+	// dialog forces the same sign-out rather than quietly leaving the
+	// session open.
+	function handleOutcome(outcome: Exclude<LockOutcome, { ok: true }>): boolean {
+		if (outcome.reason === "force_logout") {
+			onForceLogout();
+			return true;
+		}
+		return false;
+	}
 
 	async function submitFirstTimeSetup() {
 		if (newPasscode.length !== 4 || newPasscode !== confirmPasscode) {
@@ -76,6 +99,8 @@ export function LockSetupDialog({
 				setNewPasscode("");
 				setConfirmPasscode("");
 			}
+		} catch (err) {
+			setSetupError(err instanceof ApiError ? err.message : GENERIC_ERROR);
 		} finally {
 			setSetupBusy(false);
 		}
@@ -93,9 +118,11 @@ export function LockSetupDialog({
 			if (outcome.ok) {
 				onChanged(true);
 				onClose();
-			} else {
+			} else if (!handleOutcome(outcome)) {
 				setChangeError(describeOutcome(outcome));
 			}
+		} catch (err) {
+			setChangeError(err instanceof ApiError ? err.message : GENERIC_ERROR);
 		} finally {
 			setChangeBusy(false);
 		}
@@ -109,9 +136,11 @@ export function LockSetupDialog({
 			if (outcome.ok) {
 				onChanged(false);
 				onClose();
-			} else {
+			} else if (!handleOutcome(outcome)) {
 				setOffError(describeOutcome(outcome));
 			}
+		} catch (err) {
+			setOffError(err instanceof ApiError ? err.message : GENERIC_ERROR);
 		} finally {
 			setOffBusy(false);
 		}
@@ -121,11 +150,22 @@ export function LockSetupDialog({
 		setEmailBusy(true);
 		setEmailError(null);
 		try {
-			await apiSetEmail(token, emailInput.trim());
-			setEmailSaved(true);
-			setTimeout(() => setEmailSaved(false), 1500);
-		} catch {
-			setEmailError("Could not save that email.");
+			const outcome = await setRecoveryEmail(
+				token,
+				emailInput.trim(),
+				currentForEmail,
+			);
+			if (outcome.ok) {
+				setCurrentForEmail("");
+				setEmailSaved(true);
+				setTimeout(() => setEmailSaved(false), 1500);
+			} else if (!handleOutcome(outcome)) {
+				setEmailError(describeOutcome(outcome));
+			}
+		} catch (err) {
+			setEmailError(
+				err instanceof ApiError ? err.message : "Could not save that email.",
+			);
 		} finally {
 			setEmailBusy(false);
 		}
@@ -274,6 +314,19 @@ export function LockSetupDialog({
 									type="email"
 									value={emailInput}
 									onChange={(e) => setEmailInput(e.target.value)}
+									disabled={emailBusy}
+								/>
+							</div>
+							<div className="auth-field">
+								<label htmlFor="lock-email-current">Current passcode</label>
+								<input
+									id="lock-email-current"
+									inputMode="numeric"
+									maxLength={4}
+									value={currentForEmail}
+									onChange={(e) =>
+										setCurrentForEmail(onlyDigits(e.target.value))
+									}
 									disabled={emailBusy}
 								/>
 							</div>

@@ -3093,6 +3093,12 @@ textarea:focus-visible {
 	font-size: calc(11px * var(--text-scale, 1));
 }
 
+.lock-actions {
+	display: flex;
+	justify-content: center;
+	gap: 16px;
+}
+
 .lock-forgot {
 	color: var(--accent);
 	background: none;
@@ -3104,7 +3110,9 @@ textarea:focus-visible {
 
 .modal-overlay {
 	position: absolute;
-	z-index: 21;
+	/* Above .lock-screen (z-index: 50) — the recovery dialog opens from
+	   inside the locked state and must render over it, not under it. */
+	z-index: 55;
 	inset: 0;
 	display: grid;
 	place-items: center;

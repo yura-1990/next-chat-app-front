@@ -363,17 +363,21 @@ export function useChatSession() {
 		{},
 	);
 	const [blockedUsers, setBlockedUsers] = useState<api.BlockedUser[]>([]);
+	// `lockEnabled: null` means "not known yet" — until the first `/me`
+	// response resolves it, the app lock must fail closed (treat unknown
+	// the same as locked), never flash the chat UI open by defaulting to
+	// `false`.
 	const [myProfile, setMyProfile] = useState<{
 		handle: string | null;
 		bio: string | null;
 		avatarUrl: string | null;
-		lockEnabled: boolean;
+		lockEnabled: boolean | null;
 		email: string | null;
 	}>({
 		handle: null,
 		bio: null,
 		avatarUrl: null,
-		lockEnabled: false,
+		lockEnabled: null,
 		email: null,
 	});
 
@@ -575,9 +579,22 @@ export function useChatSession() {
 				email: me.email,
 			});
 		} catch {
-			// non-critical — stays stale until the next refresh
+			// stays stale until the retry effect below tries again — must
+			// NOT fall back to `lockEnabled: false` here, or a transient
+			// `/me` failure would unlock the app instead of keeping it
+			// gated.
 		}
 	}, [session]);
+
+	// While the lock state is still unknown (`null`), a failed `/me` call
+	// above leaves it that way instead of resolving it — retry on a timer
+	// until it resolves, so a flaky network doesn't strand the user behind
+	// a blank screen forever.
+	useEffect(() => {
+		if (!session || myProfile.lockEnabled !== null) return;
+		const timer = setTimeout(() => void refreshMyProfile(), 3000);
+		return () => clearTimeout(timer);
+	}, [session, myProfile.lockEnabled, refreshMyProfile]);
 
 	const refreshBlocked = useCallback(async () => {
 		if (!session) return;
@@ -1286,7 +1303,7 @@ export function useChatSession() {
 			handle: null,
 			bio: null,
 			avatarUrl: null,
-			lockEnabled: false,
+			lockEnabled: null,
 			email: null,
 		});
 		loadedChatsRef.current.clear();

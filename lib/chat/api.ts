@@ -515,14 +515,6 @@ export async function setBio(token: string, bio: string | null): Promise<void> {
 	});
 }
 
-export async function setEmail(token: string, email: string): Promise<void> {
-	await request("/account/email", {
-		method: "PATCH",
-		token,
-		body: JSON.stringify({ email }),
-	});
-}
-
 export type MyAvatar = {
 	mediaId: string;
 	avatarUrl: string;
