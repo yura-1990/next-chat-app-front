@@ -287,7 +287,7 @@ class Vault {
 	private chats: SecretChatItem[] = EMPTY_CHATS;
 	private chatIds = new Set<string>();
 	private messageMap: ReadonlyMap<string, SecretMessage[]> = EMPTY_MESSAGE_MAP;
-	/** Pinned messages per chat, oldest pin first (decrypted: memory only). */
+	/** Pinned messages per chat, newest pin first (decrypted: memory only). */
 	private pinnedMap: ReadonlyMap<string, SecretMessage[]> = EMPTY_MESSAGE_MAP;
 	private fetchSeq = 0;
 	private refreshInflight: Promise<void> | null = null;
@@ -1386,6 +1386,8 @@ class Vault {
 		const authorId = this.authorOf(chatId, messageId);
 		if (!this.privateKey || !userId || authorId === undefined) {
 			this.plain.delete(messageId);
+			// The list snippet may be this message's old ciphertext.
+			void this.refresh().catch(() => {});
 			return;
 		}
 		const epoch = this.epoch;

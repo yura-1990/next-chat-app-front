@@ -1577,6 +1577,7 @@ export default function Home() {
 		setSecretPanelOpen(false);
 		setSecretPasswordDialog(null);
 		setSecretNotice(null);
+		setPinning(null);
 	}, [lock.locked]);
 	// Logout / account switch: nothing secret stays on screen.
 	const secretUserId = session.session?.userId ?? null;
@@ -2788,6 +2789,7 @@ export default function Home() {
 		setChatSearchIndex(0);
 		setPinnedIndex(0);
 		setMessageMenuOpenId(null);
+		setPinning(null);
 		setReplyTo(null);
 		setLightboxId(null);
 		setEditing(null);
