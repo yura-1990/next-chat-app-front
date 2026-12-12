@@ -3153,22 +3153,225 @@ textarea:focus-visible {
 	line-height: 1.5;
 }
 
-/* "Also pin for <name>" in the pin-message dialog. */
-.pin-dialog-check {
-	display: flex;
-	align-items: center;
-	gap: 9px;
-	color: var(--ink);
-	font-size: calc(12.5px * var(--text-scale, 1));
-	cursor: pointer;
+/* Pin-message dialog (Telegram-style). */
+.pin-dialog-overlay {
+	backdrop-filter: blur(6px);
+	animation: pin-dialog-fade 160ms ease-out;
 }
 
-.pin-dialog-check input {
+.modal-card.pin-dialog {
+	display: flex;
+	width: min(340px, calc(100vw - 32px));
+	flex-direction: column;
+	align-items: stretch;
+	gap: 0;
+	padding: 24px 20px 18px;
+	text-align: center;
+	border: 1px solid var(--line);
+	border-radius: 20px;
+	box-shadow:
+		0 24px 70px rgb(0 0 0 / 35%),
+		0 0 0 1px rgb(255 255 255 / 3%) inset;
+	animation: pin-dialog-pop 220ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+
+.pin-dialog-icon {
+	display: grid;
+	width: 52px;
+	height: 52px;
+	margin: 0 auto 14px;
+	place-items: center;
+	color: var(--panel);
+	background: linear-gradient(145deg, var(--accent), var(--accent-dark));
+	border-radius: 50%;
+	box-shadow: 0 8px 22px color-mix(in srgb, var(--accent) 45%, transparent);
+	transform: rotate(-20deg);
+}
+
+.pin-dialog-title {
+	margin: 0;
+	color: var(--ink);
+	font-size: calc(17px * var(--text-scale, 1));
+	font-weight: 700;
+}
+
+.pin-dialog-desc {
+	margin: 6px 0 18px;
+	color: var(--muted);
+	font-size: calc(12.5px * var(--text-scale, 1));
+}
+
+.pin-dialog-option {
+	display: flex;
+	width: 100%;
+	align-items: center;
+	gap: 12px;
+	padding: 10px 12px;
+	color: var(--ink);
+	text-align: left;
+	background: var(--panel-muted);
+	border: 1px solid var(--line);
+	border-radius: 14px;
+	cursor: pointer;
+	transition:
+		background 160ms ease,
+		border-color 160ms ease;
+}
+
+.pin-dialog-option:hover {
+	background: color-mix(in srgb, var(--accent-wash) 55%, var(--panel-muted));
+}
+
+.pin-dialog-option.is-on {
+	background: color-mix(in srgb, var(--accent-wash) 70%, var(--panel-muted));
+	border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.pin-dialog-option:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+.pin-dialog-avatar {
+	display: grid;
+	width: 36px;
+	height: 36px;
+	flex: 0 0 auto;
+	place-items: center;
+	color: #fff;
+	font-size: calc(12px * var(--text-scale, 1));
+	font-weight: 700;
+	background: linear-gradient(145deg, #e9877a, #c9665c);
+	border-radius: 50%;
+}
+
+.pin-dialog-option-text {
+	display: flex;
+	min-width: 0;
+	flex: 1;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.pin-dialog-option-title {
+	overflow: hidden;
+	font-size: calc(13.5px * var(--text-scale, 1));
+	font-weight: 600;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.pin-dialog-option-sub {
+	color: var(--muted);
+	font-size: calc(11.5px * var(--text-scale, 1));
+}
+
+.pin-dialog-switch {
+	position: relative;
+	width: 38px;
+	height: 22px;
+	flex: 0 0 auto;
+	background: var(--subtle);
+	border-radius: 999px;
+	transition: background 180ms ease;
+}
+
+.pin-dialog-option.is-on .pin-dialog-switch {
+	background: var(--accent);
+}
+
+.pin-dialog-knob {
+	position: absolute;
+	top: 3px;
+	left: 3px;
 	width: 16px;
 	height: 16px;
-	margin: 0;
-	accent-color: var(--accent);
+	background: #fff;
+	border-radius: 50%;
+	box-shadow: 0 1px 3px rgb(0 0 0 / 30%);
+	transition: transform 200ms cubic-bezier(0.3, 1.3, 0.5, 1);
+}
+
+.pin-dialog-option.is-on .pin-dialog-knob {
+	transform: translateX(16px);
+}
+
+.pin-dialog-actions {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 10px;
+	margin-top: 18px;
+}
+
+.pin-dialog-cancel,
+.pin-dialog-confirm {
+	display: inline-flex;
+	height: 40px;
+	align-items: center;
+	justify-content: center;
+	gap: 7px;
+	font-size: calc(13.5px * var(--text-scale, 1));
+	font-weight: 600;
+	border: 0;
+	border-radius: 12px;
 	cursor: pointer;
+	transition:
+		transform 120ms ease,
+		filter 160ms ease,
+		background 160ms ease;
+}
+
+.pin-dialog-cancel {
+	color: var(--ink);
+	background: var(--panel-muted);
+	border: 1px solid var(--line);
+}
+
+.pin-dialog-cancel:hover {
+	background: var(--line);
+}
+
+.pin-dialog-confirm {
+	color: var(--panel);
+	background: linear-gradient(145deg, var(--accent), var(--accent-dark));
+	box-shadow: 0 6px 16px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.pin-dialog-confirm:hover {
+	filter: brightness(1.06);
+}
+
+.pin-dialog-cancel:active,
+.pin-dialog-confirm:active {
+	transform: scale(0.97);
+}
+
+.pin-dialog-cancel:focus-visible,
+.pin-dialog-confirm:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+@keyframes pin-dialog-fade {
+	from {
+		opacity: 0;
+	}
+}
+
+@keyframes pin-dialog-pop {
+	from {
+		opacity: 0;
+		transform: translateY(8px) scale(0.94);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.pin-dialog-overlay,
+	.modal-card.pin-dialog,
+	.pin-dialog-knob {
+		animation: none;
+		transition: none;
+	}
 }
 
 /* A personal pin in the pinned bar: visible to the caller only. */
