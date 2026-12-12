@@ -4260,3 +4260,374 @@ label.search-field input::placeholder {
 	color: var(--subtle);
 	opacity: 1;
 }
+
+/* ---------------------------------------------------------------------
+   Secret Chat — dialogs, Settings panel and the secret chat screen.
+   Reuses .modal-overlay / .modal-card / .chat-header / .message-bubble;
+   these rules only add the darker, lock-tinted look and the motion.
+   Animations touch transform/opacity only.
+   --------------------------------------------------------------------- */
+
+:root {
+	--secret-tint: #3f9a6b;
+	--secret-header: #1d2a27;
+	--secret-header-ink: #eef5f1;
+	--secret-wash: color-mix(in srgb, var(--secret-tint) 14%, transparent);
+}
+
+.secret-overlay {
+	animation: secret-fade-in 160ms ease-out;
+}
+
+.secret-dialog {
+	animation: secret-pop-in 200ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+
+.secret-dialog-shake {
+	animation: lock-shake 400ms ease;
+}
+
+@keyframes secret-fade-in {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}
+
+@keyframes secret-pop-in {
+	from {
+		transform: scale(0.94) translateY(6px);
+		opacity: 0;
+	}
+	to {
+		transform: none;
+		opacity: 1;
+	}
+}
+
+.secret-dialog-title {
+	display: flex;
+	align-items: center;
+	gap: 9px;
+}
+
+.secret-dialog-icon {
+	display: grid;
+	width: 28px;
+	height: 28px;
+	flex: 0 0 auto;
+	place-items: center;
+	color: var(--secret-tint);
+	background: var(--secret-wash);
+	border-radius: 8px;
+}
+
+.secret-forgot-link {
+	align-self: flex-start;
+	margin-top: -6px;
+	padding: 0;
+}
+
+.secret-forgot-link:disabled,
+.secret-dialog .modal-actions button:disabled {
+	opacity: 0.55;
+	cursor: default;
+}
+
+.secret-info-copy {
+	margin: 0;
+	color: var(--ink);
+	font-size: calc(13px * var(--text-scale, 1));
+}
+
+/* -- Settings row + panel --------------------------------------------- */
+
+.settings-field-trail {
+	display: flex;
+	flex: 0 0 auto;
+	align-items: center;
+	gap: 8px;
+}
+
+.chat-menu .chat-menu-secret {
+	color: var(--secret-tint);
+	font-weight: 600;
+}
+
+.secret-panel-card {
+	width: min(380px, 92%);
+	max-height: min(640px, 90%);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.secret-toggle-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 10px 12px;
+	background: var(--panel-muted);
+	border-radius: 10px;
+}
+
+.secret-toggle-label {
+	font-size: calc(12.5px * var(--text-scale, 1));
+	font-weight: 650;
+}
+
+.secret-toggle-hint {
+	color: var(--muted);
+	font-size: calc(10.5px * var(--text-scale, 1));
+}
+
+.secret-switch {
+	position: relative;
+	width: 40px;
+	height: 24px;
+	flex: 0 0 auto;
+	padding: 0;
+	background: var(--line);
+	border: 0;
+	border-radius: 12px;
+	cursor: pointer;
+	transition: background-color 180ms ease;
+}
+
+.secret-switch:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+.secret-switch-on {
+	background: var(--secret-tint);
+}
+
+.secret-switch-knob {
+	position: absolute;
+	top: 3px;
+	left: 3px;
+	width: 18px;
+	height: 18px;
+	background: white;
+	border-radius: 50%;
+	box-shadow: 0 1px 3px rgb(0 0 0 / 20%);
+	transition: transform 180ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+
+.secret-switch-on .secret-switch-knob {
+	transform: translateX(16px);
+}
+
+.secret-list {
+	display: flex;
+	flex-direction: column;
+	margin: 0 -10px;
+	padding: 0;
+	list-style: none;
+}
+
+.secret-list li {
+	animation: secret-fade-in 160ms ease-out;
+}
+
+.secret-list-row {
+	min-height: 62px;
+}
+
+.secret-snippet {
+	font-family:
+		ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace;
+	font-size: calc(10.5px * var(--text-scale, 1));
+	letter-spacing: 0.2px;
+}
+
+.secret-avatar-lock {
+	position: absolute;
+	right: -2px;
+	bottom: -2px;
+	display: grid;
+	width: 16px;
+	height: 16px;
+	place-items: center;
+	color: white;
+	background: var(--secret-tint);
+	border: 2px solid var(--panel-raised);
+	border-radius: 50%;
+}
+
+.secret-panel-empty {
+	margin: 0;
+	padding: 6px 2px;
+	color: var(--muted);
+	font-size: calc(12px * var(--text-scale, 1));
+	line-height: 1.5;
+}
+
+.secret-panel-actions {
+	display: flex;
+	flex-direction: column;
+	margin: 0 10px;
+}
+
+/* -- Secret chat screen ----------------------------------------------- */
+
+/* Covers the main chat area (.conversation-pane is position: relative). */
+.secret-screen {
+	position: absolute;
+	z-index: 20;
+	inset: 0;
+	display: flex;
+	min-height: 0;
+	flex-direction: column;
+	background: var(--panel-raised);
+	animation: secret-screen-in 220ms ease-out;
+}
+
+@keyframes secret-screen-in {
+	from {
+		transform: translateX(24px);
+		opacity: 0;
+	}
+	to {
+		transform: none;
+		opacity: 1;
+	}
+}
+
+.secret-header {
+	gap: 10px;
+	justify-content: flex-start;
+	padding: 0 14px;
+	color: var(--secret-header-ink);
+	background: var(--secret-header);
+	border-bottom-color: transparent;
+}
+
+.secret-header .icon-button {
+	color: color-mix(in srgb, var(--secret-header-ink) 75%, transparent);
+}
+
+.secret-header .icon-button:hover {
+	color: var(--secret-header-ink);
+	background: rgb(255 255 255 / 9%);
+}
+
+.secret-person {
+	flex: 1 1 auto;
+	min-width: 0;
+	cursor: default;
+}
+
+.secret-header .header-actions {
+	margin-left: auto;
+}
+
+.secret-header .chat-person-copy small.secret-header-label {
+	color: #8fd6ae;
+	font-weight: 600;
+}
+
+.secret-header .chat-menu {
+	color: var(--ink);
+}
+
+.secret-scroll {
+	display: flex;
+	flex-direction: column;
+	background-image:
+		linear-gradient(var(--secret-wash), var(--secret-wash)),
+		var(--wallpaper-dots);
+	background-repeat: no-repeat, repeat;
+	background-size:
+		cover,
+		26px 26px;
+}
+
+.secret-banner {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	max-width: min(440px, 92%);
+	margin: 0 auto 18px;
+	padding: 7px 12px;
+	color: var(--ink);
+	background: var(--panel-raised);
+	border: 1px solid color-mix(in srgb, var(--secret-tint) 35%, var(--line));
+	border-radius: 10px;
+	font-size: calc(11px * var(--text-scale, 1));
+	line-height: 1.45;
+}
+
+.secret-banner-icon {
+	flex: 0 0 auto;
+	color: var(--secret-tint);
+}
+
+.secret-message-row {
+	animation: secret-message-in 180ms ease-out;
+}
+
+@keyframes secret-message-in {
+	from {
+		transform: translateY(6px);
+		opacity: 0;
+	}
+	to {
+		transform: none;
+		opacity: 1;
+	}
+}
+
+.secret-bubble {
+	border-color: color-mix(in srgb, var(--secret-tint) 22%, var(--line));
+}
+
+.secret-bubble.bubble-mine {
+	background: color-mix(in srgb, var(--secret-tint) 20%, var(--panel-raised));
+	border-color: transparent;
+}
+
+.message-bubble p.secret-undecryptable {
+	color: var(--subtle);
+	font-style: italic;
+}
+
+.secret-composer {
+	min-height: 60px;
+	padding: 8px 12px;
+}
+
+.secret-textarea {
+	height: 34px;
+}
+
+.secret-composer .send-button {
+	background: var(--secret-tint);
+}
+
+.secret-locked {
+	margin: auto;
+}
+
+.secret-locked-icon {
+	display: grid;
+	width: 52px;
+	height: 52px;
+	place-items: center;
+	color: var(--secret-tint);
+	background: var(--panel-raised);
+	border-radius: 50%;
+	box-shadow: var(--shadow);
+}
+
+.secret-unlock-button {
+	padding: 8px 18px;
+	border: 0;
+	border-radius: 7px;
+	font-size: calc(12px * var(--text-scale, 1));
+	font-weight: 600;
+	cursor: pointer;
+}

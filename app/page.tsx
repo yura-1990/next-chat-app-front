@@ -72,6 +72,7 @@ import {
 	Fragment,
 	type ReactNode,
 	type UIEvent,
+	useCallback,
 	useEffect,
 	useLayoutEffect,
 	useMemo,
@@ -95,6 +96,13 @@ import {
 	RichTextEditor,
 	type RichTextEditorHandle,
 } from "@/components/RichTextEditor";
+import { SecretChatPanel } from "@/components/SecretChatPanel";
+import { SecretChatScreen } from "@/components/SecretChatScreen";
+import { SecretInfoDialog } from "@/components/SecretInfoDialog";
+import {
+	SecretPasswordDialog,
+	type SecretPasswordMode,
+} from "@/components/SecretPasswordDialog";
 import { SettingsPickerDialog } from "@/components/SettingsPickerDialog";
 import {
 	ACCENT_COLORS,
@@ -1540,10 +1548,39 @@ export default function Home() {
 		lockEnabled: session.myProfile.lockEnabled,
 		onForceLogout: session.logout,
 	});
-	// The secret chat on screen (set by the secret screen added in Task 8).
-	const [openSecretChatId, _setOpenSecretChatId] = useState<string | null>(
-		null,
-	);
+	// The secret chat on screen; while set, SecretChatScreen replaces the
+	// main chat area.
+	const [openSecretChatId, setOpenSecretChatId] = useState<string | null>(null);
+	const closeSecretChat = useCallback(() => setOpenSecretChatId(null), []);
+	// Secret Chat dialogs — each is mounted only while open.
+	const [secretPanelOpen, setSecretPanelOpen] = useState(false);
+	const [secretPasswordDialog, setSecretPasswordDialog] = useState<{
+		mode: SecretPasswordMode;
+		/** Runs after the dialog succeeds (e.g. retry opening a chat). */
+		onSuccess?: () => void;
+	} | null>(null);
+	const [secretNotice, setSecretNotice] = useState<{
+		message?: string;
+		openSettings?: boolean;
+	} | null>(null);
+	const secretOpeningRef = useRef(false);
+	// App Lock unmounts the app; don't bring stale Secret Chat dialogs back
+	// on unlock (the vault itself locks too, see useSecretChat).
+	useEffect(() => {
+		if (!lock.locked) return;
+		setSecretPanelOpen(false);
+		setSecretPasswordDialog(null);
+		setSecretNotice(null);
+	}, [lock.locked]);
+	// Logout / account switch: nothing secret stays on screen.
+	const secretUserId = session.session?.userId ?? null;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: reset on user change only
+	useEffect(() => {
+		setOpenSecretChatId(null);
+		setSecretPanelOpen(false);
+		setSecretPasswordDialog(null);
+		setSecretNotice(null);
+	}, [secretUserId]);
 	const secret = useSecretChat({
 		token: session.session?.token ?? null,
 		userId: session.session?.userId ?? null,
@@ -2725,6 +2762,7 @@ export default function Home() {
 	}
 
 	function selectConversation(id: string) {
+		setOpenSecretChatId(null);
 		setActiveId(id);
 		setNavBackId(null);
 		setMobileListOpen(false);
@@ -2795,6 +2833,61 @@ export default function Home() {
 		setChatActionBusy(false);
 		if (!result.ok) setChatActionError(result.error);
 	}
+
+	/**
+	 * "..." menu → Secret chat. Opens (or creates) the secret chat with this
+	 * direct chat's partner; a locked vault asks for the password first and
+	 * then retries, the other refusals show a small notice dialog.
+	 */
+	async function handleOpenSecretChat(partnerId: string, partnerName: string) {
+		if (secretOpeningRef.current) return;
+		secretOpeningRef.current = true;
+		let result: Awaited<ReturnType<typeof secret.openWith>>;
+		try {
+			result = await secret.openWith(partnerId);
+		} catch {
+			setSecretNotice({
+				message: "Couldn't start a secret chat — try again.",
+			});
+			return;
+		} finally {
+			secretOpeningRef.current = false;
+		}
+		if (result.ok) {
+			setMobileListOpen(false);
+			setOpenSecretChatId(result.chatId);
+			return;
+		}
+		switch (result.reason) {
+			case "no_keys":
+				setSecretNotice({ openSettings: true });
+				break;
+			case "locked":
+				setSecretPasswordDialog({
+					mode: "unlock",
+					onSuccess: () => void handleOpenSecretChat(partnerId, partnerName),
+				});
+				break;
+			case "partner_not_ready":
+				setSecretNotice({
+					message: `${partnerName} hasn't set up Secret Chat yet.`,
+				});
+				break;
+			case "blocked":
+				setSecretNotice({
+					message: `You can't start a secret chat with ${partnerName}.`,
+				});
+				break;
+		}
+	}
+
+	// Stable, so the panel's memoized rows don't re-render on every page render.
+	const openSecretChatFromPanel = useCallback((chatId: string) => {
+		setSecretPanelOpen(false);
+		setSettingsOpen(false);
+		setMobileListOpen(false);
+		setOpenSecretChatId(chatId);
+	}, []);
 
 	async function handleReportSpam() {
 		if (!active) return;
@@ -3761,6 +3854,24 @@ export default function Home() {
 													{chatActionError && (
 														<p className="chat-menu-error">{chatActionError}</p>
 													)}
+													{!active.isSelf &&
+														!active.isGroup &&
+														!active.isChannel && (
+															<button
+																type="button"
+																className="chat-menu-secret"
+																onClick={() => {
+																	setChatMenuOpen(false);
+																	void handleOpenSecretChat(
+																		active.otherUserId,
+																		active.name,
+																	);
+																}}
+															>
+																<Lock size={14} />
+																Secret chat
+															</button>
+														)}
 													<button
 														type="button"
 														disabled={chatActionBusy}
@@ -4897,6 +5008,24 @@ export default function Home() {
 					) : (
 						<p className="empty-results">{t.noResults}</p>
 					)}
+					{/* Covers the main chat area rather than unmounting it, so the
+					    normal chat keeps its scroll position and observers. */}
+					{openSecretChatId && (
+						<SecretChatScreen
+							key={openSecretChatId}
+							chatId={openSecretChatId}
+							chat={secret.chats.find((c) => c.chatId === openSecretChatId)}
+							status={secret.status}
+							messages={secret.messages(openSecretChatId)}
+							loadMessages={secret.loadMessages}
+							send={secret.send}
+							deleteChat={secret.deleteChat}
+							onRequestUnlock={() =>
+								setSecretPasswordDialog({ mode: "unlock" })
+							}
+							onBack={closeSecretChat}
+						/>
+					)}
 				</section>
 				{mobileListOpen && (
 					<button
@@ -4908,7 +5037,7 @@ export default function Home() {
 						<X size={20} />
 					</button>
 				)}
-				{scrolledUp && (
+				{scrolledUp && !openSecretChatId && (
 					<button
 						type="button"
 						className="jump-bottom"
@@ -5092,6 +5221,41 @@ export default function Home() {
 							<button
 								type="button"
 								className="settings-field settings-field-button"
+								onClick={() => setSecretPanelOpen(true)}
+							>
+								<span className="settings-field-label">
+									<span className="settings-field-icon">
+										<Lock size={15} />
+									</span>
+									<span className="settings-field-text">
+										<strong>Secret Chat</strong>
+										<small>
+											{secret.status === "unlocked"
+												? "On"
+												: secret.status === "locked"
+													? "Off"
+													: secret.status === "no_keys"
+														? "Not set up"
+														: "…"}
+										</small>
+									</span>
+								</span>
+								<span className="settings-field-trail">
+									{secret.unreadTotal > 0 && (
+										<span
+											className="unread-count"
+											role="status"
+											aria-label={`${secret.unreadTotal} unread secret messages`}
+										>
+											{secret.unreadTotal > 99 ? "99+" : secret.unreadTotal}
+										</span>
+									)}
+									<ChevronRight size={16} className="settings-field-chevron" />
+								</span>
+							</button>
+							<button
+								type="button"
+								className="settings-field settings-field-button"
 								onClick={() => setActiveSettingsPicker("accent")}
 							>
 								<span className="settings-field-label">
@@ -5203,6 +5367,41 @@ export default function Home() {
 					onChanged={() => void session.refreshMyProfile()}
 					onForceLogout={session.logout}
 					onClose={() => setLockDialogOpen(false)}
+				/>
+			)}
+			{secretPanelOpen && (
+				<SecretChatPanel
+					status={secret.status}
+					chats={secret.chats}
+					onRequestPassword={(mode) => setSecretPasswordDialog({ mode })}
+					onLock={secret.lock}
+					onOpenChat={openSecretChatFromPanel}
+					onClose={() => setSecretPanelOpen(false)}
+				/>
+			)}
+			{secretPasswordDialog && (
+				<SecretPasswordDialog
+					mode={secretPasswordDialog.mode}
+					unlock={secret.unlock}
+					setup={secret.setup}
+					changePassword={secret.changePassword}
+					forgotReset={secret.forgotReset}
+					onDone={() => secretPasswordDialog.onSuccess?.()}
+					onClose={() => setSecretPasswordDialog(null)}
+				/>
+			)}
+			{secretNotice && (
+				<SecretInfoDialog
+					message={secretNotice.message}
+					onOpenSettings={
+						secretNotice.openSettings
+							? () => {
+									setSettingsOpen(true);
+									setSecretPanelOpen(true);
+								}
+							: undefined
+					}
+					onClose={() => setSecretNotice(null)}
 				/>
 			)}
 			{avatarCarouselMediaId && (
