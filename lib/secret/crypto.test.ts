@@ -41,6 +41,16 @@ describe("secret crypto", () => {
 		).rejects.toBeInstanceOf(WrongPasswordError);
 	});
 
+	test("password is Unicode-normalized (NFD wrap, NFC unwrap)", async () => {
+		const nfd = "Salom é";
+		const nfc = "Salom é";
+		expect(nfd).not.toBe(nfc);
+		const { pkcs8 } = await generateIdentity();
+		const { wrap, salt } = await wrapPrivateKey(pkcs8, nfd, ITER);
+		const out = await unwrapPrivateKey(wrap, salt, nfc, ITER);
+		expect(out).toEqual(pkcs8);
+	});
+
 	test("chat key wrapped for B is unwrappable only by B", async () => {
 		const a = await generateIdentity();
 		const b = await generateIdentity();

@@ -120,7 +120,9 @@ async function deriveKek(
 ): Promise<CryptoKey> {
 	const base = await crypto.subtle.importKey(
 		"raw",
-		utf8(password),
+		// NFC so the same password typed on different devices/IMEs (NFC vs NFD)
+		// derives the same key.
+		utf8(password.normalize("NFC")),
 		"PBKDF2",
 		false,
 		["deriveKey"],
