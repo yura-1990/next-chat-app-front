@@ -1355,6 +1355,46 @@ export function useChatSession(
 		[session],
 	);
 
+	// "Delete for me" in a 1:1 chat: the server hides it for this user only;
+	// on success it also leaves this user's local message list and pinned bar.
+	const hideMessage = useCallback(
+		async (
+			chatId: string,
+			messageId: string,
+		): Promise<{ ok: true } | { ok: false; error: string }> => {
+			if (!session) return { ok: false, error: "not signed in" };
+			try {
+				await api.hideMessage(session.token, chatId, messageId);
+			} catch (err) {
+				return {
+					ok: false,
+					error:
+						err instanceof api.ApiError
+							? err.message
+							: "failed to delete message",
+				};
+			}
+			setConversations((current) => {
+				const existing = current[chatId];
+				if (!existing) return current;
+				return {
+					...current,
+					[chatId]: {
+						...existing,
+						messages: existing.messages.filter((m) => m.id !== messageId),
+						pinnedMessages: existing.pinnedMessages.filter(
+							(m) => m.id !== messageId,
+						),
+					},
+				};
+			});
+			// The sidebar preview/unread count may have been this message.
+			void refreshChats().catch(() => {});
+			return { ok: true };
+		},
+		[session, refreshChats],
+	);
+
 	const register = useCallback(async (username: string, password: string) => {
 		setAuthBusy(true);
 		setAuthError(null);
@@ -2279,6 +2319,7 @@ export function useChatSession(
 		refreshPinnedMessages,
 		pinMessage,
 		unpinMessage,
+		hideMessage,
 		setActiveChatId,
 		soundTheme,
 		setSoundTheme,

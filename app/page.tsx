@@ -85,6 +85,7 @@ import { AvatarCarouselDialog } from "@/components/AvatarCarouselDialog";
 import { CallOverlay } from "@/components/CallOverlay";
 import { CreateChannelDialog } from "@/components/CreateChannelDialog";
 import { CreateGroupDialog } from "@/components/CreateGroupDialog";
+import { DeleteMessageDialog } from "@/components/DeleteMessageDialog";
 import { EmojiGifPicker } from "@/components/EmojiGifPicker";
 import { ForwardDialog } from "@/components/ForwardDialog";
 import { LanguageDialog } from "@/components/LanguageDialog";
@@ -1742,7 +1743,10 @@ export default function Home() {
 	const [deleting, setDeleting] = useState<{
 		chatId: string;
 		message: UIMessage;
+		/** Set for 1:1 chats: offers "Also delete for <partner>". */
+		partnerName?: string;
 	} | null>(null);
+	const cancelDeleting = useCallback(() => setDeleting(null), []);
 	// The "Pin message?" dialog (direct chats: shared vs personal pin).
 	const [pinning, setPinning] = useState<{
 		chatId: string;
@@ -2599,10 +2603,23 @@ export default function Home() {
 		setDraft("");
 	}
 
-	function confirmDeleteMessage() {
+	function confirmDeleteMessage(forBoth = true) {
 		if (!deleting) return;
-		session.deleteMessage(deleting.chatId, deleting.message.id);
+		const { chatId, message } = deleting;
 		setDeleting(null);
+		if (forBoth) {
+			session.deleteMessage(chatId, message.id);
+			return;
+		}
+		// "Delete for me": hidden server-side, then dropped from the local
+		// list. A failure leaves the message where it is.
+		void session.hideMessage(chatId, message.id).then((result) => {
+			if (!result.ok) {
+				setSecretNotice({
+					message: `Couldn't delete the message — ${result.error}.`,
+				});
+			}
+		});
 	}
 
 	function handleFilePicked(
@@ -4370,7 +4387,10 @@ export default function Home() {
 																			Edit
 																		</button>
 																	)}
-																	{message.fromMe && (
+																	{(message.fromMe ||
+																		(!active.isGroup &&
+																			!active.isChannel &&
+																			!active.isSelf)) && (
 																		<button
 																			type="button"
 																			className="chat-menu-danger"
@@ -4379,6 +4399,12 @@ export default function Home() {
 																				setDeleting({
 																					chatId: active.id,
 																					message,
+																					partnerName:
+																						!active.isGroup &&
+																						!active.isChannel &&
+																						!active.isSelf
+																							? active.name
+																							: undefined,
 																				});
 																			}}
 																		>
@@ -5074,6 +5100,7 @@ export default function Home() {
 							edit={secret.edit}
 							pin={secret.pin}
 							unpin={secret.unpin}
+							hide={secret.hide}
 							retry={secret.retry}
 							discard={secret.discard}
 							deleteMessage={session.deleteMessage}
@@ -5677,7 +5704,14 @@ export default function Home() {
 					}}
 				/>
 			)}
-			{deleting && (
+			{deleting?.partnerName && (
+				<DeleteMessageDialog
+					partnerName={deleting.partnerName}
+					onCancel={cancelDeleting}
+					onConfirm={confirmDeleteMessage}
+				/>
+			)}
+			{deleting && !deleting.partnerName && (
 				<div className="modal-overlay">
 					<div className="modal-card">
 						<h2>Delete message?</h2>
@@ -5695,7 +5729,7 @@ export default function Home() {
 							<button
 								type="button"
 								className="modal-submit modal-submit-danger"
-								onClick={confirmDeleteMessage}
+								onClick={() => confirmDeleteMessage()}
 							>
 								Delete
 							</button>

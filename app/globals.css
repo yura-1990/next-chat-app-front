@@ -3341,6 +3341,20 @@ textarea:focus-visible {
 	filter: brightness(1.06);
 }
 
+/* Destructive variant (delete-message dialog). */
+.pin-dialog-icon.is-danger {
+	color: #fff;
+	background: linear-gradient(145deg, #ef5b60, #d8393f);
+	box-shadow: 0 8px 22px rgb(229 72 77 / 40%);
+	transform: none;
+}
+
+.pin-dialog-confirm.is-danger {
+	color: #fff;
+	background: linear-gradient(145deg, #ef5b60, #d8393f);
+	box-shadow: 0 6px 16px rgb(229 72 77 / 35%);
+}
+
 .pin-dialog-cancel:active,
 .pin-dialog-confirm:active {
 	transform: scale(0.97);

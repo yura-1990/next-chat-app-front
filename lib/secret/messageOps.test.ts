@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
 	applyDelete,
 	applyEdit,
+	removeMessage,
 	type SecretMessage,
 	sameMessage,
 	setPinnedFlag,
@@ -73,6 +74,21 @@ describe("applyDelete", () => {
 	test("returns the same array when nothing changes", () => {
 		const list = [msg("1")];
 		expect(applyDelete(list, "9")).toBe(list);
+	});
+});
+
+describe("removeMessage", () => {
+	test("drops the row but leaves quotes of it alone", () => {
+		const list = [msg("1"), msg("2", { replyTo: quoteOf("1") })];
+		const next = removeMessage(list, "1");
+		expect(next.length).toBe(1);
+		expect(next[0]).toBe(list[1]);
+		expect(next[0].replyTo?.deleted).toBe(false);
+	});
+
+	test("returns the same array when the id is absent", () => {
+		const list = [msg("1")];
+		expect(removeMessage(list, "9")).toBe(list);
 	});
 });
 

@@ -26,6 +26,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { DeleteMessageDialog } from "@/components/DeleteMessageDialog";
 import { PinMessageDialog } from "@/components/PinMessageDialog";
 import { avatarForUsername, colorForUsername } from "@/lib/chat/presentation";
 import type {
@@ -49,6 +50,8 @@ type Props = {
 	edit: (chatId: string, messageId: string, text: string) => Promise<void>;
 	pin: (chatId: string, messageId: string, forBoth: boolean) => Promise<void>;
 	unpin: (chatId: string, messageId: string) => Promise<void>;
+	/** "Delete for me": hide one message from this user's view only. */
+	hide: (chatId: string, messageId: string) => Promise<void>;
 	retry: (chatId: string, localId: string) => Promise<void>;
 	discard: (chatId: string, localId: string) => void;
 	/** The session's per-message delete (for everyone). */
@@ -95,8 +98,9 @@ const SecretMessageRow = memo(function SecretMessageRow({
 }) {
 	const { sendState, replyTo } = message;
 	// Same "..." button + menu card as the main chat's message actions, on
-	// every server-confirmed bubble. Edit/Delete are author-only (the
-	// server enforces both); an undecryptable bubble can't be edited.
+	// every server-confirmed bubble. Edit is author-only (the server
+	// enforces it) and an undecryptable bubble can't be edited; Delete is
+	// open to both sides of the 1:1 chat.
 	const actions = sendState === undefined && (
 		<div className="message-actions">
 			<button
@@ -131,16 +135,15 @@ const SecretMessageRow = memo(function SecretMessageRow({
 								Edit
 							</button>
 						)}
-						{message.fromMe && (
-							<button
-								type="button"
-								className="chat-menu-danger"
-								onClick={() => a.onDelete(message)}
-							>
-								<Trash2 size={14} />
-								Delete
-							</button>
-						)}
+						{/* Every secret chat is 1:1: either side may delete any message. */}
+						<button
+							type="button"
+							className="chat-menu-danger"
+							onClick={() => a.onDelete(message)}
+						>
+							<Trash2 size={14} />
+							Delete
+						</button>
 					</div>
 				</div>
 			)}
@@ -211,6 +214,7 @@ export function SecretChatScreen({
 	edit,
 	pin,
 	unpin,
+	hide,
 	retry,
 	discard,
 	deleteMessage,
@@ -248,7 +252,6 @@ export function SecretChatScreen({
 	// page loads, so prepending keeps what the user sees in place.
 	const anchorRef = useRef<{ id: string; offset: number } | null>(null);
 	const cancelDeleteRef = useRef<HTMLButtonElement>(null);
-	const cancelMessageDeleteRef = useRef<HTMLButtonElement>(null);
 	const unlocked = status === "unlocked";
 	const name = chat?.partnerUsername ?? "";
 
@@ -344,9 +347,6 @@ export function SecretChatScreen({
 	useEffect(() => {
 		if (confirmDelete) cancelDeleteRef.current?.focus();
 	}, [confirmDelete]);
-	useEffect(() => {
-		if (deletingMessage) cancelMessageDeleteRef.current?.focus();
-	}, [deletingMessage]);
 
 	// Grow the composer with its text, up to the CSS max-height.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: re-measure on every draft change
@@ -362,11 +362,8 @@ export function SecretChatScreen({
 	}, [unlocked]);
 
 	// Escape closes the menu / confirm, innermost first.
-	const overlayOpen =
-		menuOpen ||
-		confirmDelete ||
-		messageMenuId !== null ||
-		deletingMessage !== null;
+	// (The delete-message dialog handles its own Escape.)
+	const overlayOpen = menuOpen || confirmDelete || messageMenuId !== null;
 	useEffect(() => {
 		if (!overlayOpen) return;
 		function onKeyDown(event: KeyboardEvent) {
@@ -374,7 +371,6 @@ export function SecretChatScreen({
 			setMenuOpen(false);
 			setConfirmDelete(false);
 			setMessageMenuId(null);
-			setDeletingMessage(null);
 		}
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
@@ -531,11 +527,20 @@ export function SecretChatScreen({
 		}
 	}
 
-	function confirmDeleteMessage() {
+	const cancelDeletingMessage = useCallback(() => setDeletingMessage(null), []);
+	function confirmDeleteMessage(forBoth: boolean) {
 		if (!deletingMessage) return;
-		// The bubble goes away when the server's MessageDeleted comes back.
-		deleteMessage(chatId, deletingMessage.id);
+		const id = deletingMessage.id;
 		setDeletingMessage(null);
+		if (forBoth) {
+			// The bubble goes away when the server's MessageDeleted comes back.
+			deleteMessage(chatId, id);
+			return;
+		}
+		// "Delete for me": the vault drops it locally once the server confirms.
+		hide(chatId, id).catch(() =>
+			setError("Couldn't delete the message — try again."),
+		);
 	}
 
 	async function confirmDeleteChat() {
@@ -810,36 +815,13 @@ export function SecretChatScreen({
 			)}
 
 			{deletingMessage && (
-				<div className="modal-overlay secret-overlay">
-					<div
-						className="modal-card secret-dialog"
-						role="alertdialog"
-						aria-modal="true"
-						aria-labelledby="secret-delete-message-title"
-					>
-						<h2 id="secret-delete-message-title">Delete message?</h2>
-						<p className="modal-copy">
-							This removes it for both of you. This can't be undone.
-						</p>
-						<div className="modal-actions">
-							<button
-								type="button"
-								ref={cancelMessageDeleteRef}
-								className="modal-cancel"
-								onClick={() => setDeletingMessage(null)}
-							>
-								Cancel
-							</button>
-							<button
-								type="button"
-								className="modal-submit modal-submit-danger"
-								onClick={confirmDeleteMessage}
-							>
-								Delete
-							</button>
-						</div>
-					</div>
-				</div>
+				<DeleteMessageDialog
+					partnerName={name}
+					onCancel={cancelDeletingMessage}
+					onConfirm={confirmDeleteMessage}
+					overlayClassName="secret-overlay"
+					cardClassName="secret-dialog"
+				/>
 			)}
 
 			{confirmDelete && (

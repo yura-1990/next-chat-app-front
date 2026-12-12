@@ -8,6 +8,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
 	type ApiMessage,
+	hideMessage,
 	listMessages,
 	listPinnedMessages,
 	MESSAGE_PAGE_SIZE,
@@ -35,6 +36,7 @@ import {
 import {
 	applyDelete,
 	applyEdit,
+	removeMessage,
 	type SecretMessage,
 	type SecretReply,
 	sameMessage,
@@ -1132,6 +1134,22 @@ class Vault {
 		if (list) this.commitMessages(chatId, setPinnedFlag(list, messageId, true));
 	};
 
+	/**
+	 * "Delete for me": hides the message on the server for this user only,
+	 * then drops it (and its decrypted text) from the bubble list and the
+	 * pinned bar. Rejects, leaving everything in place, if the call fails.
+	 */
+	hide = async (chatId: string, messageId: string): Promise<void> => {
+		const token = this.requireToken();
+		const epoch = this.epoch;
+		await hideMessage(token, chatId, messageId);
+		if (epoch !== this.epoch) return;
+		this.plain.delete(messageId);
+		this.patchChat(chatId, (list) => removeMessage(list, messageId));
+		// The list snippet may have been this message; let the server say.
+		void this.refresh().catch(() => {});
+	};
+
 	unpin = async (chatId: string, messageId: string): Promise<void> => {
 		const token = this.requireToken();
 		const epoch = this.epoch;
@@ -1440,6 +1458,8 @@ export function useSecretChat(opts: UseSecretChatOptions): {
 	edit(chatId: string, messageId: string, text: string): Promise<void>;
 	pin(chatId: string, messageId: string, forBoth: boolean): Promise<void>;
 	unpin(chatId: string, messageId: string): Promise<void>;
+	/** "Delete for me": hide one message from this user's view only. */
+	hide(chatId: string, messageId: string): Promise<void>;
 	retry(chatId: string, localId: string): Promise<void>;
 	discard(chatId: string, localId: string): void;
 	deleteChat(chatId: string): Promise<void>;
@@ -1496,6 +1516,7 @@ export function useSecretChat(opts: UseSecretChatOptions): {
 			edit: vault.edit,
 			pin: vault.pin,
 			unpin: vault.unpin,
+			hide: vault.hide,
 			retry: vault.retry,
 			discard: vault.discard,
 			deleteChat: vault.deleteChat,

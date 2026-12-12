@@ -109,6 +109,18 @@ export function applyDelete(
 	);
 }
 
+/**
+ * Drops a message only from this user's own view ("delete for me"). Unlike
+ * `applyDelete`, quotes of it stay as they are: the message still exists
+ * for the partner.
+ */
+export function removeMessage(
+	list: SecretMessage[],
+	id: string,
+): SecretMessage[] {
+	return list.some((m) => m.id === id) ? list.filter((m) => m.id !== id) : list;
+}
+
 export function setPinnedFlag(
 	list: SecretMessage[],
 	id: string,

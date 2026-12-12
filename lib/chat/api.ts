@@ -334,6 +334,21 @@ export async function unpinMessage(
 	});
 }
 
+/**
+ * "Delete for me": hides one message from the caller's own views only
+ * (1:1 chats). The other participant still sees it.
+ */
+export async function hideMessage(
+	token: string,
+	chatId: string,
+	messageId: string,
+): Promise<void> {
+	await request(`/chats/${chatId}/messages/${messageId}/hide`, {
+		method: "POST",
+		token,
+	});
+}
+
 export type ApiUser = {
 	userId: string;
 	username: string;
