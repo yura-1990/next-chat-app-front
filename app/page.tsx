@@ -138,6 +138,7 @@ import type {
 	UIMessage,
 } from "@/lib/chat/useChatSession";
 import { useChatSession } from "@/lib/chat/useChatSession";
+import { type SecretRouter, useSecretChat } from "@/lib/secret/useSecretChat";
 
 type Locale =
 	| "uz"
@@ -1530,12 +1531,28 @@ const SIDEBAR_DEFAULT_WIDTH = 326;
 const SIDEBAR_COLLAPSE_THRESHOLD = 110;
 
 export default function Home() {
-	const session = useChatSession();
+	// Breaks the session <-> secret vault cycle: the session routes secret
+	// traffic through this ref, which is filled once both hooks have run.
+	const secretRouterRef = useRef<SecretRouter | null>(null);
+	const session = useChatSession({ secretRouterRef });
 	const lock = useAppLock({
 		token: session.session?.token ?? null,
 		lockEnabled: session.myProfile.lockEnabled,
 		onForceLogout: session.logout,
 	});
+	// The secret chat on screen (set by the secret screen added in Task 8).
+	const [openSecretChatId, _setOpenSecretChatId] = useState<string | null>(
+		null,
+	);
+	const secret = useSecretChat({
+		token: session.session?.token ?? null,
+		userId: session.session?.userId ?? null,
+		appLocked: lock.locked,
+		sendCiphertext: session.sendSecretText,
+		soundTheme: session.soundTheme,
+		activeChatId: openSecretChatId,
+	});
+	secretRouterRef.current = secret.router;
 	const [activeId, setActiveId] = useState<string | null>(null);
 	const [navBackId, setNavBackId] = useState<string | null>(null);
 	const [query, setQuery] = useState("");

@@ -1,6 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+	type RefObject,
+	useCallback,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import * as api from "@/lib/chat/api";
 import {
 	avatarForUsername,
@@ -22,6 +28,7 @@ import {
 } from "@/lib/chat/sound";
 import { stripFormatting } from "@/lib/chat/textFormat";
 import { Op } from "@/lib/proto/chat";
+import type { SecretRouter } from "@/lib/secret/useSecretChat";
 import { GatewayClient } from "@/lib/ws/client";
 
 export type UIMedia = {
@@ -343,7 +350,10 @@ function previewTextFor(
 	return text ? `${label.split(" ")[0]} ${text}` : label;
 }
 
-export function useChatSession() {
+export function useChatSession(
+	opts: { secretRouterRef?: RefObject<SecretRouter | null> } = {},
+) {
+	const { secretRouterRef } = opts;
 	const [session, setSession] = useState<Session | null>(null);
 	const [sessionLoaded, setSessionLoaded] = useState(false);
 	const [authBusy, setAuthBusy] = useState(false);
@@ -803,6 +813,15 @@ export function useChatSession() {
 				) {
 					const m = envelope.payload.messageCreated;
 					const chatId = String(m.chatId);
+					const secretRouter = secretRouterRef?.current ?? null;
+					if (secretRouter && m.kind === "secret_chat_deleted") {
+						secretRouter.onMessage(m);
+						return;
+					}
+					if (secretRouter?.isSecret(chatId)) {
+						secretRouter.onMessage(m);
+						return;
+					}
 					const message: UIMessage = {
 						id: String(m.id),
 						text: m.text,
@@ -816,6 +835,20 @@ export function useChatSession() {
 					};
 
 					if (!conversationsRef.current[chatId]) {
+						if (secretRouter) {
+							// Possibly a brand-new secret chat: let the vault refresh
+							// before treating it as an ordinary unknown chat.
+							void (async () => {
+								await secretRouter.refresh().catch(() => {});
+								if (secretRouter.isSecret(chatId)) {
+									secretRouter.onMessage(m);
+									return;
+								}
+								await refreshChats();
+								connectGateway(current);
+							})();
+							return;
+						}
 						// A chat we don't know about yet (someone just
 						// started one with us, or just added us to a new
 						// group) — pull the chat list and reconnect to
@@ -873,6 +906,11 @@ export function useChatSession() {
 					envelope.payload?.$case === "messageDeleted"
 				) {
 					const e = envelope.payload.messageDeleted;
+					const deletedRouter = secretRouterRef?.current;
+					if (deletedRouter?.isSecret(String(e.chatId))) {
+						deletedRouter.onDeleted(String(e.chatId), String(e.id));
+						return;
+					}
 					updateMessageInPlace(String(e.chatId), String(e.id), (m) => ({
 						...m,
 						text: "",
@@ -1060,6 +1098,7 @@ export function useChatSession() {
 			createPeerConnection,
 			logCallEvent,
 			updateMessageInPlace,
+			secretRouterRef,
 		],
 	);
 
@@ -1658,6 +1697,11 @@ export function useChatSession() {
 		[],
 	);
 
+	// Secret chat ciphertext (`sc1.…`) goes out as an ordinary message body.
+	const sendSecretText = useCallback((chatId: string, body: string) => {
+		clientRef.current?.sendMessage(BigInt(chatId), body, crypto.randomUUID());
+	}, []);
+
 	// Uploads the bytes over HTTP first (POST /chats/:id/media), then sends a
 	// SendMessage referencing the resulting media_id — the two-step dance the
 	// backend expects (see docs/API.md). `kind` drives both the server's
@@ -2132,6 +2176,7 @@ export function useChatSession() {
 		searchUsers,
 		getLinkPreview,
 		sendMessage,
+		sendSecretText,
 		sendMediaMessage,
 		forwardMessage,
 		editMessage,
