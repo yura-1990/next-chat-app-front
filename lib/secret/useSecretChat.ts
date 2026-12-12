@@ -75,6 +75,8 @@ export type UseSecretChatOptions = {
 export const MIN_SECRET_PASSWORD_CHARS = 6;
 /** Server cap on a secret message body (`sc1.…`), in bytes. */
 const MAX_BODY_BYTES = 16_384;
+/** Backoff after a failed key-bundle load; stops after the last entry. */
+const BUNDLE_RETRY_DELAYS_MS = [2_000, 5_000, 15_000];
 
 const EMPTY_MESSAGES: SecretMessage[] = [];
 const EMPTY_CHATS: SecretChatItem[] = [];
@@ -181,6 +183,8 @@ function importChatKey(raw: Uint8Array): Promise<CryptoKey> {
 	);
 }
 
+type ActionContext = { token: string; session: number; epoch: number };
+
 type UiSetters = {
 	setStatus: (s: SecretStatus) => void;
 	setChats: (c: SecretChatItem[]) => void;
@@ -220,6 +224,7 @@ class Vault {
 	private messageMap: ReadonlyMap<string, SecretMessage[]> = EMPTY_MESSAGE_MAP;
 	private fetchSeq = 0;
 	private refreshInflight: Promise<void> | null = null;
+	private bundleRetryTimer: ReturnType<typeof setTimeout> | null = null;
 
 	constructor(private readonly ui: UiSetters) {}
 
@@ -283,6 +288,7 @@ class Vault {
 
 	endSession(): void {
 		this.session++;
+		this.clearBundleRetry();
 		this.wipeSecrets();
 		this.bundle = null;
 		this.bundleLoad = null;
@@ -292,8 +298,24 @@ class Vault {
 		this.setStatus("loading");
 	}
 
-	private loadBundle(token: string): Promise<api.SecretKeyBundle | null> {
+	private clearBundleRetry(): void {
+		if (this.bundleRetryTimer !== null) {
+			clearTimeout(this.bundleRetryTimer);
+			this.bundleRetryTimer = null;
+		}
+	}
+
+	/**
+	 * `attempt` indexes BUNDLE_RETRY_DELAYS_MS. A failed load schedules the
+	 * next attempt until the delays run out; after that status stays
+	 * "loading" and the next refresh() or action starts a fresh series.
+	 */
+	private loadBundle(
+		token: string,
+		attempt = 0,
+	): Promise<api.SecretKeyBundle | null> {
 		const session = this.session;
+		this.clearBundleRetry();
 		const load = api.getMyKeys(token).then(
 			(bundle) => {
 				if (session !== this.session) return null;
@@ -307,9 +329,20 @@ class Vault {
 				return bundle;
 			},
 			() => {
-				// Network/server error: stay "loading"; the next refresh()
-				// or action retries.
-				if (session === this.session) this.bundleLoad = null;
+				// Network/server error: stay "loading" and retry with a
+				// bounded backoff; refresh() and actions also retry.
+				if (session !== this.session) return null;
+				this.bundleLoad = null;
+				const delay = BUNDLE_RETRY_DELAYS_MS[attempt];
+				if (delay !== undefined) {
+					this.bundleRetryTimer = setTimeout(() => {
+						this.bundleRetryTimer = null;
+						if (session !== this.session || this.bundle || this.bundleLoad) {
+							return;
+						}
+						void this.loadBundle(token, attempt + 1);
+					}, delay);
+				}
 				return null;
 			},
 		);
@@ -411,22 +444,38 @@ class Vault {
 		return text;
 	}
 
+	/** Token/session/epoch as they were when a user action started. */
+	private actionContext(): ActionContext {
+		return {
+			token: this.requireToken(),
+			session: this.session,
+			epoch: this.epoch,
+		};
+	}
+
+	/** Throws if the user logged out / switched account since `ctx`. */
+	private assertSameSession(ctx: ActionContext): void {
+		if (ctx.session !== this.session) throw new Error("Signed out");
+	}
+
+	/** Zeroes `pkcs8` whatever happens. */
 	private async rewrapWith(
 		pkcs8: Uint8Array,
 		newSecret: string,
 		accountPassword: string,
 		bundle: api.SecretKeyBundle,
+		ctx: ActionContext,
 	): Promise<void> {
-		const token = this.requireToken();
-		const session = this.session;
-		const epoch = this.epoch;
+		const { token, session, epoch } = ctx;
 		try {
+			this.assertSameSession(ctx);
 			// The rewrap endpoint keeps the stored kdf_iterations, so the new
 			// wrap must use the bundle's count, not today's default.
 			const [wrapped, key] = await Promise.all([
 				wrapPrivateKey(pkcs8, newSecret, bundle.kdf_iterations),
 				importPrivateKey(pkcs8),
 			]);
+			this.assertSameSession(ctx);
 			await api.rewrapMyKeys(
 				token,
 				accountPassword,
@@ -491,13 +540,13 @@ class Vault {
 		secretPassword: string,
 		accountPassword: string,
 	): Promise<void> => {
-		const token = this.requireToken();
+		const ctx = this.actionContext();
+		const { token, session, epoch } = ctx;
 		assertSecretPassword(secretPassword);
 		if (await this.ensureBundle()) {
 			throw new Error("Secret Chat is already set up");
 		}
-		const session = this.session;
-		const epoch = this.epoch;
+		this.assertSameSession(ctx);
 		const { publicKey, pkcs8 } = await generateIdentity();
 		try {
 			// Both PBKDF2 derivations run concurrently (WebCrypto is off the
@@ -515,6 +564,7 @@ class Vault {
 				account_salt: accountWrap.salt,
 				kdf_iterations: PBKDF2_ITERATIONS,
 			};
+			this.assertSameSession(ctx);
 			await api.createMyKeys(token, accountPassword, bundle);
 			if (session !== this.session) return;
 			this.bundle = bundle;
@@ -535,6 +585,7 @@ class Vault {
 		newSecret: string,
 		accountPassword: string,
 	): Promise<void> => {
+		const ctx = this.actionContext();
 		assertSecretPassword(newSecret);
 		const bundle = await this.ensureBundle();
 		if (!bundle) throw new Error("Secret Chat is not set up");
@@ -545,13 +596,14 @@ class Vault {
 			oldSecret,
 			bundle.kdf_iterations,
 		);
-		await this.rewrapWith(pkcs8, newSecret, accountPassword, bundle);
+		await this.rewrapWith(pkcs8, newSecret, accountPassword, bundle, ctx);
 	};
 
 	forgotReset = async (
 		accountPassword: string,
 		newSecret: string,
 	): Promise<void> => {
+		const ctx = this.actionContext();
 		assertSecretPassword(newSecret);
 		const bundle = await this.ensureBundle();
 		if (!bundle) throw new Error("Secret Chat is not set up");
@@ -562,27 +614,31 @@ class Vault {
 			accountPassword,
 			bundle.kdf_iterations,
 		);
-		await this.rewrapWith(pkcs8, newSecret, accountPassword, bundle);
+		await this.rewrapWith(pkcs8, newSecret, accountPassword, bundle, ctx);
 	};
 
 	openWith = async (partnerId: string): Promise<OpenResult> => {
 		const token = this.requireToken();
 		const bundle = await this.ensureBundle();
 		if (!bundle) return { ok: false, reason: "no_keys" };
+		// Captured with the unlocked check: any lock/logout after this point
+		// changes the epoch and is seen by the checks below.
+		const epoch = this.epoch;
 		if (!this.privateKey) return { ok: false, reason: "locked" };
 		const existing = this.chats.find((c) => c.partnerId === partnerId);
 		if (existing) return { ok: true, chatId: existing.chatId };
 
 		const partnerKey = await api.getPublicKey(token, partnerId);
+		if (epoch !== this.epoch) return { ok: false, reason: "locked" };
 		if (!partnerKey) return { ok: false, reason: "partner_not_ready" };
 
-		const epoch = this.epoch;
 		const raw = generateChatKey();
 		try {
 			const [mine, theirs] = await Promise.all([
 				wrapChatKey(raw, bundle.public_key),
 				wrapChatKey(raw, partnerKey),
 			]);
+			if (epoch !== this.epoch) return { ok: false, reason: "locked" };
 			let result: { chatId: string; created: boolean };
 			try {
 				result = await api.createSecretChat(token, partnerId, mine, theirs);
@@ -601,7 +657,9 @@ class Vault {
 			// Only a chat we just created uses our key; an existing one
 			// (lost race) keeps the server's wrap, fetched on demand.
 			if (result.created && epoch === this.epoch) {
-				this.chatKeys.set(result.chatId, await importChatKey(raw));
+				const key = await importChatKey(raw);
+				// Re-check: a lock during importKey must not refill the cache.
+				if (epoch === this.epoch) this.chatKeys.set(result.chatId, key);
 			}
 			await this.fetchChats().catch(() => {});
 			return { ok: true, chatId: result.chatId };
