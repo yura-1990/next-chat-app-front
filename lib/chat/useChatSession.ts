@@ -27,7 +27,7 @@ import {
 	type SoundTheme,
 } from "@/lib/chat/sound";
 import { stripFormatting } from "@/lib/chat/textFormat";
-import { Op } from "@/lib/proto/chat";
+import { type MessageCreated, Op } from "@/lib/proto/chat";
 import type { SecretRouter } from "@/lib/secret/useSecretChat";
 import { GatewayClient } from "@/lib/ws/client";
 
@@ -395,6 +395,9 @@ export function useChatSession(
 	const loadedChatsRef = useRef<Set<string>>(new Set());
 	const conversationsRef = useRef<Record<string, UIConversation>>({});
 	const soundThemeRef = useRef<SoundTheme>(soundTheme);
+	// In-flight resolution of messages for chats we don't know yet (see the
+	// messageCreated handler); null when idle.
+	const unknownQueueRef = useRef<MessageCreated[] | null>(null);
 	const typingTimeoutsRef = useRef<
 		Record<string, ReturnType<typeof setTimeout>>
 	>({});
@@ -836,16 +839,49 @@ export function useChatSession(
 
 					if (!conversationsRef.current[chatId]) {
 						if (secretRouter) {
-							// Possibly a brand-new secret chat: let the vault refresh
-							// before treating it as an ordinary unknown chat.
+							// Possibly a brand-new secret chat. One shared in-flight
+							// resolution per burst: queue the message; the first
+							// one runs the secret refresh, then routes the queue in
+							// arrival order and does at most one refreshChats +
+							// one reconnect for the non-secret leftovers.
+							const pending = unknownQueueRef.current;
+							if (pending) {
+								pending.push(m);
+								return;
+							}
+							const queue: MessageCreated[] = [m];
+							unknownQueueRef.current = queue;
 							void (async () => {
-								await secretRouter.refresh().catch(() => {});
-								if (secretRouter.isSecret(chatId)) {
-									secretRouter.onMessage(m);
-									return;
+								let refreshed = false;
+								for (let attempt = 0; attempt < 2 && !refreshed; attempt++) {
+									try {
+										if (attempt > 0) {
+											await new Promise((r) => setTimeout(r, 500));
+										}
+										await secretRouter.refresh();
+										refreshed = true;
+									} catch (err) {
+										console.warn(
+											"secret chat refresh failed",
+											err instanceof Error ? err.message : "unknown error",
+										);
+									}
 								}
-								await refreshChats();
-								connectGateway(current);
+								// Close the queue before routing so late arrivals
+								// start a fresh resolution instead of being dropped.
+								unknownQueueRef.current = null;
+								let needsChatRefresh = false;
+								for (const queued of queue) {
+									if (secretRouter.isSecret(String(queued.chatId))) {
+										secretRouter.onMessage(queued);
+									} else {
+										needsChatRefresh = true;
+									}
+								}
+								if (needsChatRefresh) {
+									await refreshChats();
+									connectGateway(current);
+								}
 							})();
 							return;
 						}
@@ -853,7 +889,8 @@ export function useChatSession(
 						// started one with us, or just added us to a new
 						// group) — pull the chat list and reconnect to
 						// subscribe to it; its history already has this
-						// message.
+						// message (plain chats only: secret ciphertext is
+						// routed through the vault above, never /chats).
 						void refreshChats().then(() => connectGateway(current));
 						return;
 					}
