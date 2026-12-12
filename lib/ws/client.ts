@@ -52,6 +52,11 @@ export class GatewayClient {
 		this.socket?.close();
 	}
 
+	/** True while frames can go out; `send` drops them silently otherwise. */
+	isOpen(): boolean {
+		return this.socket?.readyState === WebSocket.OPEN;
+	}
+
 	onMessage(listener: Listener): () => void {
 		this.listeners.add(listener);
 		return () => this.listeners.delete(listener);

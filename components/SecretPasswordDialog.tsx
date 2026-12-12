@@ -1,7 +1,13 @@
 "use client";
 
 import { Lock, X } from "lucide-react";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import {
+	type FormEvent,
+	type KeyboardEvent as ReactKeyboardEvent,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import { SecretApiError } from "@/lib/secret/api";
 import { WrongPasswordError } from "@/lib/secret/crypto";
 import { MIN_SECRET_PASSWORD_CHARS } from "@/lib/secret/useSecretChat";
@@ -53,6 +59,9 @@ const SUBMIT_LABELS: Record<SecretPasswordMode, [idle: string, busy: string]> =
 		forgot: ["Reset password", "Saving…"],
 	};
 
+const FOCUSABLE =
+	'button:not(:disabled), input:not(:disabled), [href], [tabindex]:not([tabindex="-1"])';
+
 /** Same rule as the vault: NFC code points, not UTF-16 units. */
 function tooShort(password: string): boolean {
 	return [...password.normalize("NFC")].length < MIN_SECRET_PASSWORD_CHARS;
@@ -77,16 +86,52 @@ export function SecretPasswordDialog({
 	const [busy, setBusy] = useState(false);
 	const [shake, setShake] = useState(false);
 	const firstFieldRef = useRef<HTMLInputElement>(null);
+	const cardRef = useRef<HTMLFormElement>(null);
 	const busyRef = useRef(false);
 	busyRef.current = busy;
 	const onCloseRef = useRef(onClose);
 	onCloseRef.current = onClose;
+
+	// Give focus back to whatever opened the dialog once it closes (if that
+	// control is still on the page). Declared before the focus effect below
+	// so it captures the trigger before focus moves into the dialog.
+	useEffect(() => {
+		const trigger =
+			document.activeElement instanceof HTMLElement
+				? document.activeElement
+				: null;
+		return () => {
+			if (trigger?.isConnected) trigger.focus();
+		};
+	}, []);
 
 	// Focus the first field on open and whenever the mode switches.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: re-run on mode change is the point
 	useEffect(() => {
 		firstFieldRef.current?.focus();
 	}, [mode]);
+
+	// Keep Tab / Shift+Tab inside the dialog while it's open.
+	function trapTab(event: ReactKeyboardEvent<HTMLFormElement>) {
+		if (event.key !== "Tab") return;
+		const card = cardRef.current;
+		if (!card) return;
+		const items = Array.from(card.querySelectorAll<HTMLElement>(FOCUSABLE));
+		if (items.length === 0) {
+			event.preventDefault();
+			return;
+		}
+		const first = items[0];
+		const last = items[items.length - 1];
+		const active = document.activeElement;
+		if (event.shiftKey && (active === first || !card.contains(active))) {
+			event.preventDefault();
+			last.focus();
+		} else if (!event.shiftKey && (active === last || !card.contains(active))) {
+			event.preventDefault();
+			first.focus();
+		}
+	}
 
 	// Capture phase + stopPropagation: Escape closes only this dialog, not
 	// a panel or menu underneath that also listens on `window`.
@@ -233,11 +278,15 @@ export function SecretPasswordDialog({
 	return (
 		<div className="modal-overlay secret-overlay">
 			<form
+				ref={cardRef}
 				className={`modal-card secret-dialog ${shake ? "secret-dialog-shake" : ""}`}
 				onSubmit={(event) => void submit(event)}
+				onKeyDown={trapTab}
 				onAnimationEnd={(event) => {
 					if (event.animationName === "lock-shake") setShake(false);
 				}}
+				role="dialog"
+				aria-modal="true"
 				aria-labelledby="secret-dialog-title"
 				noValidate
 			>

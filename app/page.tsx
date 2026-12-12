@@ -1572,6 +1572,7 @@ export default function Home() {
 	// on unlock (the vault itself locks too, see useSecretChat).
 	useEffect(() => {
 		if (!lock.locked) return;
+		setOpenSecretChatId(null);
 		setSecretPanelOpen(false);
 		setSecretPasswordDialog(null);
 		setSecretNotice(null);
@@ -2115,9 +2116,12 @@ export default function Home() {
 		session.session,
 	]);
 
+	// The secret screen covers the main chat: while it's open, the main
+	// active chat isn't visible, so its new messages raise unread and
+	// aren't marked read. Closing the screen re-activates (and reads) it.
 	useEffect(() => {
-		session.setActiveChatId(activeId);
-	}, [activeId, session.setActiveChatId]);
+		session.setActiveChatId(openSecretChatId ? null : activeId);
+	}, [activeId, openSecretChatId, session.setActiveChatId]);
 
 	useEffect(() => {
 		if (!mediaError) return;
@@ -5025,7 +5029,11 @@ export default function Home() {
 							status={secret.status}
 							messages={secret.messages(openSecretChatId)}
 							loadMessages={secret.loadMessages}
+							loadOlder={secret.loadOlder}
 							send={secret.send}
+							retry={secret.retry}
+							discard={secret.discard}
+							deleteMessage={session.deleteMessage}
 							deleteChat={secret.deleteChat}
 							onRequestUnlock={() =>
 								setSecretPasswordDialog({ mode: "unlock" })

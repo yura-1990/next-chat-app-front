@@ -1735,8 +1735,14 @@ export function useChatSession(
 	);
 
 	// Secret chat ciphertext (`sc1.…`) goes out as an ordinary message body.
+	// Returns the client_nonce (the vault matches the echo against it) and
+	// throws instead of letting the client drop the frame while offline.
 	const sendSecretText = useCallback((chatId: string, body: string) => {
-		clientRef.current?.sendMessage(BigInt(chatId), body, crypto.randomUUID());
+		const client = clientRef.current;
+		if (!client?.isOpen()) throw new Error("Not connected");
+		const nonce = crypto.randomUUID();
+		client.sendMessage(BigInt(chatId), body, nonce);
+		return nonce;
 	}, []);
 
 	// Uploads the bytes over HTTP first (POST /chats/:id/media), then sends a

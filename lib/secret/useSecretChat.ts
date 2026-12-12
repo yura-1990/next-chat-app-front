@@ -6,7 +6,12 @@
 // secret is dropped on lock(), on App Lock locking, on logout and on reload.
 
 import { useEffect, useMemo, useState } from "react";
-import { type ApiMessage, listMessages, markChatRead } from "@/lib/chat/api";
+import {
+	type ApiMessage,
+	listMessages,
+	MESSAGE_PAGE_SIZE,
+	markChatRead,
+} from "@/lib/chat/api";
 import { playNotificationSound, type SoundTheme } from "@/lib/chat/sound";
 import type { MessageCreated } from "@/lib/proto/chat";
 import * as api from "@/lib/secret/api";
@@ -44,6 +49,12 @@ export type SecretMessage = {
 	fromMe: boolean;
 	time: string;
 	createdAtMs: number;
+	/**
+	 * Local-only bubble for a message we sent (id `local:<client_nonce>`):
+	 * "pending" until the server echoes it back, "failed" if no echo came in
+	 * time. Absent on messages from the server.
+	 */
+	sendState?: "pending" | "failed";
 };
 
 export type OpenResult =
@@ -64,7 +75,11 @@ export type UseSecretChatOptions = {
 	token: string | null;
 	userId: string | null;
 	appLocked: boolean;
-	sendCiphertext: (chatId: string, body: string) => void;
+	/**
+	 * Sends the ciphertext and returns the client_nonce it used; throws
+	 * "Not connected" if the socket isn't open (nothing was sent).
+	 */
+	sendCiphertext: (chatId: string, body: string) => string;
 	/** The secret chat on screen: its incoming messages don't bump unread. */
 	activeChatId?: string | null;
 	/** Notification sound for incoming messages. Defaults to "chime". */
@@ -77,6 +92,19 @@ export const MIN_SECRET_PASSWORD_CHARS = 6;
 const MAX_BODY_BYTES = 16_384;
 /** Backoff after a failed key-bundle load; stops after the last entry. */
 const BUNDLE_RETRY_DELAYS_MS = [2_000, 5_000, 15_000];
+/** A sent message with no server echo after this long shows as failed. */
+const SEND_ECHO_TIMEOUT_MS = 10_000;
+/** Id prefix of local pending/failed bubbles; never a server id. */
+const LOCAL_ID_PREFIX = "local:";
+
+/** A message we sent that the server hasn't echoed yet. Memory only. */
+type Outgoing = {
+	chatId: string;
+	/** `local:<nonce>`, the bubble's id. */
+	id: string;
+	text: string;
+	timer: ReturnType<typeof setTimeout> | null;
+};
 
 const EMPTY_MESSAGES: SecretMessage[] = [];
 const EMPTY_CHATS: SecretChatItem[] = [];
@@ -202,7 +230,9 @@ class Vault {
 		token: null,
 		userId: null,
 		appLocked: false,
-		sendCiphertext: () => {},
+		sendCiphertext: () => {
+			throw new Error("Not connected");
+		},
 	};
 
 	private session = 0;
@@ -219,6 +249,13 @@ class Vault {
 	private readonly loaded = new Set<string>();
 	/** Chats deleted this session; their late events are ignored. */
 	private readonly deleted = new Set<string>();
+	/** Sent, not yet echoed, by client_nonce (plaintext: memory only). */
+	private readonly outbox = new Map<string, Outgoing>();
+	/** Oldest server message id fetched per chat (paging cursor). */
+	private readonly oldestFetched = new Map<string, string>();
+	/** false once a page came back short: nothing older to load. */
+	private readonly hasOlder = new Map<string, boolean>();
+	private readonly olderInflight = new Map<string, Promise<boolean>>();
 	private chats: SecretChatItem[] = EMPTY_CHATS;
 	private chatIds = new Set<string>();
 	private messageMap: ReadonlyMap<string, SecretMessage[]> = EMPTY_MESSAGE_MAP;
@@ -262,6 +299,13 @@ class Vault {
 		this.chatKeysPending.clear();
 		this.plain.clear();
 		this.loaded.clear();
+		for (const out of this.outbox.values()) {
+			if (out.timer !== null) clearTimeout(out.timer);
+		}
+		this.outbox.clear();
+		this.oldestFetched.clear();
+		this.hasOlder.clear();
+		this.olderInflight.clear();
 		if (this.messageMap.size > 0) {
 			this.messageMap = EMPTY_MESSAGE_MAP;
 			this.ui.setMessages(EMPTY_MESSAGE_MAP);
@@ -283,7 +327,8 @@ class Vault {
 
 	startSession(token: string | null, userId: string | null): void {
 		if (!token || !userId) return;
-		void this.loadBundle(token);
+		// A failure is retried by loadBundle's own backoff.
+		void this.loadBundle(token).catch(() => {});
 	}
 
 	endSession(): void {
@@ -309,6 +354,9 @@ class Vault {
 	 * `attempt` indexes BUNDLE_RETRY_DELAYS_MS. A failed load schedules the
 	 * next attempt until the delays run out; after that status stays
 	 * "loading" and the next refresh() or action starts a fresh series.
+	 *
+	 * Resolves null only for "no keys" (404); a failed load rejects, so
+	 * callers can tell "not set up" from "couldn't check".
 	 */
 	private loadBundle(
 		token: string,
@@ -328,10 +376,10 @@ class Vault {
 				}
 				return bundle;
 			},
-			() => {
+			(err: unknown) => {
 				// Network/server error: stay "loading" and retry with a
 				// bounded backoff; refresh() and actions also retry.
-				if (session !== this.session) return null;
+				if (session !== this.session) throw err;
 				this.bundleLoad = null;
 				const delay = BUNDLE_RETRY_DELAYS_MS[attempt];
 				if (delay !== undefined) {
@@ -340,10 +388,10 @@ class Vault {
 						if (session !== this.session || this.bundle || this.bundleLoad) {
 							return;
 						}
-						void this.loadBundle(token, attempt + 1);
+						void this.loadBundle(token, attempt + 1).catch(() => {});
 					}, delay);
 				}
-				return null;
+				throw err;
 			},
 		);
 		this.bundleLoad = load;
@@ -384,6 +432,14 @@ class Vault {
 		this.chatKeys.delete(chatId);
 		this.chatKeysPending.delete(chatId);
 		this.loaded.delete(chatId);
+		this.oldestFetched.delete(chatId);
+		this.hasOlder.delete(chatId);
+		this.olderInflight.delete(chatId);
+		for (const [nonce, out] of this.outbox) {
+			if (out.chatId !== chatId) continue;
+			if (out.timer !== null) clearTimeout(out.timer);
+			this.outbox.delete(nonce);
+		}
 		for (const m of this.messageMap.get(chatId) ?? EMPTY_MESSAGES) {
 			this.plain.delete(m.id);
 		}
@@ -619,6 +675,8 @@ class Vault {
 
 	openWith = async (partnerId: string): Promise<OpenResult> => {
 		const token = this.requireToken();
+		// Rejects if the bundle couldn't be loaded (network/5xx): that's a
+		// retryable error, not "no keys" — no setup prompt for it.
 		const bundle = await this.ensureBundle();
 		if (!bundle) return { ok: false, reason: "no_keys" };
 		// Captured with the unlocked check: any lock/logout after this point
@@ -668,27 +726,17 @@ class Vault {
 		}
 	};
 
-	loadMessages = async (chatId: string): Promise<void> => {
-		const token = this.live.token;
-		const userId = this.live.userId;
-		if (!token || !userId || !this.privateKey || this.deleted.has(chatId)) {
-			return;
-		}
-		const epoch = this.epoch;
-		this.loaded.add(chatId);
-		let page: ApiMessage[];
-		let key: CryptoKey | null;
-		try {
-			[page, key] = await Promise.all([
-				listMessages(token, chatId),
-				this.chatKey(chatId).catch(() => null),
-			]);
-		} catch (err) {
-			if (epoch === this.epoch) this.loaded.delete(chatId);
-			throw err;
-		}
-		if (epoch !== this.epoch) return;
-
+	/**
+	 * Decrypts one fetched page in a single Promise.all. Messages already on
+	 * screen keep their object (identity) when nothing changed.
+	 */
+	private async decryptPage(
+		chatId: string,
+		page: ApiMessage[],
+		key: CryptoKey | null,
+		userId: string,
+		epoch: number,
+	): Promise<{ decrypted: SecretMessage[]; removed: Set<string> }> {
 		const shown = this.messageMap.get(chatId) ?? EMPTY_MESSAGES;
 		const shownById = new Map(shown.map((m) => [m.id, m]));
 		const removed = new Set<string>();
@@ -719,7 +767,52 @@ class Vault {
 				};
 			}),
 		);
+		return { decrypted, removed };
+	}
+
+	/** Records a fetched page's paging cursor (oldest id, more or not). */
+	private notePage(chatId: string, page: ApiMessage[], older: boolean): void {
+		let oldest = this.oldestFetched.get(chatId);
+		for (const m of page) {
+			if (oldest === undefined || compareIds(m.id, oldest) < 0) oldest = m.id;
+		}
+		if (oldest !== undefined) this.oldestFetched.set(chatId, oldest);
+		// The newest page only seeds "more?"; once older pages ran, they own it.
+		if (older || !this.hasOlder.has(chatId)) {
+			this.hasOlder.set(chatId, page.length >= MESSAGE_PAGE_SIZE);
+		}
+	}
+
+	loadMessages = async (chatId: string): Promise<void> => {
+		const token = this.live.token;
+		const userId = this.live.userId;
+		if (!token || !userId || !this.privateKey || this.deleted.has(chatId)) {
+			return;
+		}
+		const epoch = this.epoch;
+		this.loaded.add(chatId);
+		let page: ApiMessage[];
+		let key: CryptoKey | null;
+		try {
+			[page, key] = await Promise.all([
+				listMessages(token, chatId),
+				this.chatKey(chatId).catch(() => null),
+			]);
+		} catch (err) {
+			if (epoch === this.epoch) this.loaded.delete(chatId);
+			throw err;
+		}
+		if (epoch !== this.epoch) return;
+
+		const { decrypted, removed } = await this.decryptPage(
+			chatId,
+			page,
+			key,
+			userId,
+			epoch,
+		);
 		if (epoch !== this.epoch || !this.loaded.has(chatId)) return;
+		this.notePage(chatId, page, false);
 		for (const id of removed) this.plain.delete(id);
 		this.commitMessages(
 			chatId,
@@ -739,6 +832,67 @@ class Vault {
 		void markChatRead(token, chatId).catch(() => {});
 	};
 
+	/**
+	 * Loads the page before the oldest message fetched so far. Resolves
+	 * whether there may be more (false once a page comes back short, or if
+	 * the chat isn't loaded). Concurrent calls share one request.
+	 */
+	loadOlder = (chatId: string): Promise<boolean> => {
+		const running = this.olderInflight.get(chatId);
+		if (running) return running;
+		const token = this.live.token;
+		const userId = this.live.userId;
+		const before = this.oldestFetched.get(chatId);
+		if (
+			!token ||
+			!userId ||
+			!this.privateKey ||
+			!this.loaded.has(chatId) ||
+			before === undefined ||
+			this.hasOlder.get(chatId) !== true
+		) {
+			return Promise.resolve(false);
+		}
+		const epoch = this.epoch;
+		const run = (async (): Promise<boolean> => {
+			const [page, key] = await Promise.all([
+				listMessages(token, chatId, { before }),
+				this.chatKey(chatId).catch(() => null),
+			]);
+			if (epoch !== this.epoch || !this.loaded.has(chatId)) return false;
+			const { decrypted, removed } = await this.decryptPage(
+				chatId,
+				page,
+				key,
+				userId,
+				epoch,
+			);
+			if (epoch !== this.epoch || !this.loaded.has(chatId)) return false;
+			this.notePage(chatId, page, true);
+			for (const id of removed) this.plain.delete(id);
+			this.commitMessages(
+				chatId,
+				mergeMessages(
+					this.messageMap.get(chatId) ?? EMPTY_MESSAGES,
+					decrypted,
+					removed,
+				),
+			);
+			return this.hasOlder.get(chatId) === true;
+		})().finally(() => {
+			if (this.olderInflight.get(chatId) === run) {
+				this.olderInflight.delete(chatId);
+			}
+		});
+		this.olderInflight.set(chatId, run);
+		return run;
+	};
+
+	/**
+	 * Encrypts and sends. Throws (nothing sent: keep the draft) if locked,
+	 * too long or not connected. On success a pending bubble with the typed
+	 * text shows until the server echoes the message back.
+	 */
 	send = async (chatId: string, text: string): Promise<void> => {
 		const userId = this.live.userId;
 		if (!this.privateKey || !userId) throw new Error("Secret Chat is locked");
@@ -749,8 +903,77 @@ class Vault {
 		if (epoch !== this.epoch) throw new Error("Secret Chat is locked");
 		// The body is pure ASCII (prefix + base64), so length === bytes.
 		if (body.length > MAX_BODY_BYTES) throw new Error("Message is too long");
-		this.live.sendCiphertext(chatId, body);
+		const nonce = this.live.sendCiphertext(chatId, body);
+		// Synchronous from here on, so the echo can't beat the entry.
+		this.addOutgoing(chatId, nonce, text);
 	};
+
+	/** Re-sends a failed bubble; a new pending bubble replaces it. */
+	retry = async (chatId: string, localId: string): Promise<void> => {
+		const out = this.outbox.get(localId.slice(LOCAL_ID_PREFIX.length));
+		if (!out || out.chatId !== chatId) return;
+		await this.send(chatId, out.text);
+		this.discard(chatId, localId);
+	};
+
+	/** Drops a local (pending/failed) bubble without sending anything. */
+	discard = (chatId: string, localId: string): void => {
+		this.settleOutgoing(localId.slice(LOCAL_ID_PREFIX.length));
+		this.removeLocal(chatId, localId);
+	};
+
+	private addOutgoing(chatId: string, nonce: string, text: string): void {
+		const id = `${LOCAL_ID_PREFIX}${nonce}`;
+		const timer = setTimeout(
+			() => this.failOutgoing(nonce),
+			SEND_ECHO_TIMEOUT_MS,
+		);
+		this.outbox.set(nonce, { chatId, id, text, timer });
+		const createdAtMs = Date.now();
+		this.commitMessages(
+			chatId,
+			insertMessage(this.messageMap.get(chatId) ?? EMPTY_MESSAGES, {
+				id,
+				text,
+				fromMe: true,
+				time: formatTime(createdAtMs),
+				createdAtMs,
+				sendState: "pending",
+			}),
+		);
+	}
+
+	/** No echo in time: the bubble turns "failed" (a late echo still lands). */
+	private failOutgoing(nonce: string): void {
+		const out = this.outbox.get(nonce);
+		if (!out) return;
+		out.timer = null;
+		const list = this.messageMap.get(out.chatId);
+		const idx = list ? list.findIndex((m) => m.id === out.id) : -1;
+		if (!list || idx === -1) return;
+		const next = [...list];
+		next[idx] = { ...list[idx], sendState: "failed" };
+		this.commitMessages(out.chatId, next);
+	}
+
+	/** Forgets an outbox entry; returns it if there was one. */
+	private settleOutgoing(nonce: string): Outgoing | undefined {
+		const out = this.outbox.get(nonce);
+		if (!out) return undefined;
+		if (out.timer !== null) clearTimeout(out.timer);
+		this.outbox.delete(nonce);
+		return out;
+	}
+
+	private removeLocal(chatId: string, localId: string): void {
+		const list = this.messageMap.get(chatId);
+		if (list?.some((m) => m.id === localId)) {
+			this.commitMessages(
+				chatId,
+				list.filter((m) => m.id !== localId),
+			);
+		}
+	}
 
 	deleteChat = async (chatId: string): Promise<void> => {
 		const token = this.requireToken();
@@ -766,16 +989,19 @@ class Vault {
 
 	// -- router (called by the WS session) -----------------------------------
 
+	/**
+	 * Reloads the bundle (if needed) and the secret chat list. Rejects when
+	 * either load fails, so the WS session can retry; concurrent callers
+	 * share one run. Fire-and-forget callers must catch.
+	 */
 	private refresh = (): Promise<void> => {
 		if (this.refreshInflight) return this.refreshInflight;
 		const run = (async () => {
 			const bundle = await this.ensureBundle();
 			if (bundle) await this.fetchChats();
-		})()
-			.catch(() => {})
-			.finally(() => {
-				if (this.refreshInflight === run) this.refreshInflight = null;
-			});
+		})().finally(() => {
+			if (this.refreshInflight === run) this.refreshInflight = null;
+		});
 		this.refreshInflight = run;
 		return run;
 	};
@@ -794,9 +1020,14 @@ class Vault {
 		const isActive = chatId === (live.activeChatId ?? null);
 		const createdAtMs = Number(m.createdAtMs);
 
+		// Our own send coming back: it replaces its pending/failed bubble.
+		const echoed =
+			fromMe && m.clientNonce ? this.settleOutgoing(m.clientNonce) : undefined;
+		const outgoing = echoed?.chatId === chatId ? echoed : undefined;
+
 		const idx = this.chats.findIndex((c) => c.chatId === chatId);
 		if (idx === -1) {
-			void this.refresh();
+			void this.refresh().catch(() => {});
 		} else {
 			const prev = this.chats[idx];
 			const updated: SecretChatItem = {
@@ -820,15 +1051,24 @@ class Vault {
 			}
 		}
 
-		if (!this.privateKey || !userId || !this.loaded.has(chatId)) return;
+		if (!this.privateKey || !userId || !this.loaded.has(chatId)) {
+			if (outgoing) this.removeLocal(chatId, outgoing.id);
+			return;
+		}
 		const epoch = this.epoch;
 		const id = String(m.id);
+		// We know what we typed: no need to decrypt our own echo. The outbox
+		// is wiped on every lock, so the entry belongs to this epoch.
+		if (outgoing) this.plain.set(id, outgoing.text);
 		void this.chatKey(chatId)
 			.catch(() => null)
 			.then((key) => this.decrypt(key, chatId, id, authorId, m.text, epoch))
 			.then((text) => {
 				if (epoch !== this.epoch || !this.loaded.has(chatId)) return;
-				const list = this.messageMap.get(chatId) ?? EMPTY_MESSAGES;
+				const shown = this.messageMap.get(chatId) ?? EMPTY_MESSAGES;
+				const list = outgoing
+					? shown.filter((x) => x.id !== outgoing.id)
+					: shown;
 				this.commitMessages(
 					chatId,
 					insertMessage(list, {
@@ -852,7 +1092,7 @@ class Vault {
 			);
 		}
 		// The list snippet may have been this message; let the server say.
-		void this.refresh();
+		void this.refresh().catch(() => {});
 	};
 
 	readonly router: SecretRouter = {
@@ -880,7 +1120,10 @@ export function useSecretChat(opts: UseSecretChatOptions): {
 	openWith(partnerId: string): Promise<OpenResult>;
 	messages(chatId: string): SecretMessage[];
 	loadMessages(chatId: string): Promise<void>;
+	loadOlder(chatId: string): Promise<boolean>;
 	send(chatId: string, text: string): Promise<void>;
+	retry(chatId: string, localId: string): Promise<void>;
+	discard(chatId: string, localId: string): void;
 	deleteChat(chatId: string): Promise<void>;
 } {
 	const { token, userId, appLocked } = opts;
@@ -927,7 +1170,10 @@ export function useSecretChat(opts: UseSecretChatOptions): {
 			openWith: vault.openWith,
 			messages: (chatId: string) => messageMap.get(chatId) ?? EMPTY_MESSAGES,
 			loadMessages: vault.loadMessages,
+			loadOlder: vault.loadOlder,
 			send: vault.send,
+			retry: vault.retry,
+			discard: vault.discard,
 			deleteChat: vault.deleteChat,
 		}),
 		[vault, status, chats, unreadTotal, messageMap],
