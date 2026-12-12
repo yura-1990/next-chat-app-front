@@ -1172,6 +1172,10 @@ export function useChatSession(
 		};
 	}, [session]);
 
+	// Messages hidden ("delete for me") this session: a fetch already in
+	// flight when the hide landed must not bring them back.
+	const hiddenIdsRef = useRef<Set<string>>(new Set());
+
 	const ensureMessagesLoaded = useCallback(
 		async (chatId: string) => {
 			if (!session || loadedChatsRef.current.has(chatId)) return;
@@ -1182,6 +1186,7 @@ export function useChatSession(
 				if (!existing) return current;
 				const byId = new Map(existing.messages.map((m) => [m.id, m]));
 				for (const m of history) {
+					if (hiddenIdsRef.current.has(m.id)) continue;
 					byId.set(m.id, uiMessageFromApi(m, session.userId));
 				}
 				const messages = [...byId.values()].sort((a, b) =>
@@ -1223,6 +1228,7 @@ export function useChatSession(
 					if (!existing) return current;
 					const byId = new Map(existing.messages.map((m) => [m.id, m]));
 					for (const m of older) {
+						if (hiddenIdsRef.current.has(m.id)) continue;
 						byId.set(m.id, uiMessageFromApi(m, session.userId));
 					}
 					const messages = [...byId.values()].sort((a, b) =>
@@ -1259,9 +1265,9 @@ export function useChatSession(
 						...current,
 						[chatId]: {
 							...existing,
-							pinnedMessages: pinned.map((m) =>
-								uiMessageFromApi(m, session.userId),
-							),
+							pinnedMessages: pinned
+								.filter((m) => !hiddenIdsRef.current.has(m.id))
+								.map((m) => uiMessageFromApi(m, session.userId)),
 						},
 					};
 				});
@@ -1374,6 +1380,7 @@ export function useChatSession(
 							: "failed to delete message",
 				};
 			}
+			hiddenIdsRef.current.add(messageId);
 			setConversations((current) => {
 				const existing = current[chatId];
 				if (!existing) return current;

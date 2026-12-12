@@ -279,6 +279,11 @@ class Vault {
 	private readonly loaded = new Set<string>();
 	/** Chats deleted this session; their late events are ignored. */
 	private readonly deleted = new Set<string>();
+	/**
+	 * Messages hidden ("delete for me") this session. A fetch already in
+	 * flight when the hide landed must not bring them back.
+	 */
+	private readonly hiddenIds = new Set<string>();
 	/** Sent, not yet echoed, by client_nonce (plaintext: memory only). */
 	private readonly outbox = new Map<string, Outgoing>();
 	/** Oldest server message id fetched per chat (paging cursor). */
@@ -353,6 +358,7 @@ class Vault {
 		this.chatKeys.clear();
 		this.chatKeysPending.clear();
 		this.plain.clear();
+		this.hiddenIds.clear();
 		this.loaded.clear();
 		for (const out of this.outbox.values()) {
 			if (out.timer !== null) clearTimeout(out.timer);
@@ -966,9 +972,15 @@ class Vault {
 		if (epoch !== this.epoch) return;
 
 		const [{ decrypted, removed }, pinned] = await Promise.all([
-			this.decryptPage(chatId, page, key, userId, epoch),
+			this.decryptPage(chatId, this.notHidden(page), key, userId, epoch),
 			pinnedPage
-				? this.decryptPinned(chatId, pinnedPage, key, userId, epoch)
+				? this.decryptPinned(
+						chatId,
+						this.notHidden(pinnedPage),
+						key,
+						userId,
+						epoch,
+					)
 				: null,
 		]);
 		if (epoch !== this.epoch || !this.loaded.has(chatId)) return;
@@ -1023,7 +1035,7 @@ class Vault {
 			if (epoch !== this.epoch || !this.loaded.has(chatId)) return false;
 			const { decrypted, removed } = await this.decryptPage(
 				chatId,
-				page,
+				this.notHidden(page),
 				key,
 				userId,
 				epoch,
@@ -1134,6 +1146,13 @@ class Vault {
 		if (list) this.commitMessages(chatId, setPinnedFlag(list, messageId, true));
 	};
 
+	/** Drops messages hidden this session from a freshly fetched page. */
+	private notHidden(page: ApiMessage[]): ApiMessage[] {
+		return this.hiddenIds.size === 0
+			? page
+			: page.filter((m) => !this.hiddenIds.has(m.id));
+	}
+
 	/**
 	 * "Delete for me": hides the message on the server for this user only,
 	 * then drops it (and its decrypted text) from the bubble list and the
@@ -1144,6 +1163,7 @@ class Vault {
 		const epoch = this.epoch;
 		await hideMessage(token, chatId, messageId);
 		if (epoch !== this.epoch) return;
+		this.hiddenIds.add(messageId);
 		this.plain.delete(messageId);
 		this.patchChat(chatId, (list) => removeMessage(list, messageId));
 		// The list snippet may have been this message; let the server say.
