@@ -1,5 +1,29 @@
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 
+## Quick start
+
+Full from-scratch setup (Rust, protoc, Postgres, NATS, Bun, both repos, env
+vars, gotchas) lives in the backend README:
+`../rust-chat-app-back/README.md` → "Quick start". Short version:
+
+```sh
+# backend (sibling repo), Postgres + NATS running, .env configured
+cd ../rust-chat-app-back && cargo run -p gateway      # :8080
+
+# frontend
+bun install
+bun dev                                               # http://localhost:3000
+```
+
+Gateway elsewhere? `.env.local`:
+
+```sh
+NEXT_PUBLIC_GATEWAY_HTTP_URL=http://127.0.0.1:8080
+NEXT_PUBLIC_GATEWAY_WS_URL=ws://127.0.0.1:8080/ws
+```
+
+Tests: `bun test lib/secret` and `bunx tsc --noEmit`.
+
 ## Getting Started
 
 ### Install
