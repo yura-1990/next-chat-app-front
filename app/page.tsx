@@ -92,6 +92,7 @@ import { LockRecoveryDialog } from "@/components/LockRecoveryDialog";
 import { LockScreen } from "@/components/LockScreen";
 import { LockSetupDialog } from "@/components/LockSetupDialog";
 import { MediaLightbox } from "@/components/MediaLightbox";
+import { PinMessageDialog } from "@/components/PinMessageDialog";
 import {
 	RichTextEditor,
 	type RichTextEditorHandle,
@@ -1591,6 +1592,7 @@ export default function Home() {
 		userId: session.session?.userId ?? null,
 		appLocked: lock.locked,
 		sendCiphertext: session.sendSecretText,
+		editCiphertext: session.editSecretText,
 		soundTheme: session.soundTheme,
 		activeChatId: openSecretChatId,
 	});
@@ -1740,6 +1742,13 @@ export default function Home() {
 		chatId: string;
 		message: UIMessage;
 	} | null>(null);
+	// The "Pin message?" dialog (direct chats: shared vs personal pin).
+	const [pinning, setPinning] = useState<{
+		chatId: string;
+		partnerName: string;
+		message: UIMessage;
+	} | null>(null);
+	const cancelPinning = useCallback(() => setPinning(null), []);
 	const [chatMenuOpen, setChatMenuOpen] = useState(false);
 	const [chatActionBusy, setChatActionBusy] = useState(false);
 	const [chatActionError, setChatActionError] = useState<string | null>(null);
@@ -4027,7 +4036,14 @@ export default function Home() {
 										>
 											<Pin size={14} />
 											<span className="pinned-message-copy">
-												<strong>Pinned message</strong>
+												<strong>
+													Pinned message
+													{activePinnedMessage.personalPin && (
+														<span className="pinned-personal-hint">
+															· only you
+														</span>
+													)}
+												</strong>
 												<span className="pinned-message-text">
 													{activePinnedMessage.deleted
 														? "Message deleted"
@@ -4293,32 +4309,53 @@ export default function Home() {
 																		<Forward size={14} />
 																		Forward
 																	</button>
-																	<button
-																		type="button"
-																		onClick={() => {
-																			setMessageMenuOpenId(null);
-																			if (message.pinned) {
-																				void session.unpinMessage(
-																					active.id,
-																					message.id,
-																				);
-																			} else {
-																				void session.pinMessage(
-																					active.id,
-																					message,
-																				);
-																			}
-																		}}
-																	>
-																		{message.pinned ? (
-																			<PinOff size={14} />
-																		) : (
-																			<Pin size={14} />
-																		)}
-																		{message.pinned
-																			? "Unpin message"
-																			: "Pin message"}
-																	</button>
+																	{(() => {
+																		// Shared pins flag the message;
+																		// personal ones are only in the list.
+																		const isPinned =
+																			message.pinned ||
+																			pinnedMessages.some(
+																				(p) => p.id === message.id,
+																			);
+																		const isDirect =
+																			!active.isGroup &&
+																			!active.isChannel &&
+																			!active.isSelf;
+																		return (
+																			<button
+																				type="button"
+																				onClick={() => {
+																					setMessageMenuOpenId(null);
+																					if (isPinned) {
+																						void session.unpinMessage(
+																							active.id,
+																							message.id,
+																						);
+																					} else if (isDirect) {
+																						setPinning({
+																							chatId: active.id,
+																							partnerName: active.name,
+																							message,
+																						});
+																					} else {
+																						void session.pinMessage(
+																							active.id,
+																							message,
+																						);
+																					}
+																				}}
+																			>
+																				{isPinned ? (
+																					<PinOff size={14} />
+																				) : (
+																					<Pin size={14} />
+																				)}
+																				{isPinned
+																					? "Unpin message"
+																					: "Pin message"}
+																			</button>
+																		);
+																	})()}
 																	{message.fromMe && (
 																		<button
 																			type="button"
@@ -5030,7 +5067,11 @@ export default function Home() {
 							messages={secret.messages(openSecretChatId)}
 							loadMessages={secret.loadMessages}
 							loadOlder={secret.loadOlder}
+							pinned={secret.pinned(openSecretChatId)}
 							send={secret.send}
+							edit={secret.edit}
+							pin={secret.pin}
+							unpin={secret.unpin}
 							retry={secret.retry}
 							discard={secret.discard}
 							deleteMessage={session.deleteMessage}
@@ -5623,6 +5664,16 @@ export default function Home() {
 						</section>
 					</aside>
 				</>
+			)}
+			{pinning && (
+				<PinMessageDialog
+					partnerName={pinning.partnerName}
+					onCancel={cancelPinning}
+					onConfirm={(forBoth) => {
+						void session.pinMessage(pinning.chatId, pinning.message, forBoth);
+						setPinning(null);
+					}}
+				/>
 			)}
 			{deleting && (
 				<div className="modal-overlay">

@@ -4,11 +4,17 @@ import {
 	ArrowLeft,
 	CheckCheck,
 	Clock,
+	CornerUpLeft,
 	Lock,
 	MoreHorizontal,
+	Pencil,
+	Pin,
+	PinOff,
+	Reply,
 	Send,
 	ShieldCheck,
 	Trash2,
+	X,
 } from "lucide-react";
 import {
 	type FormEvent,
@@ -16,9 +22,11 @@ import {
 	useCallback,
 	useEffect,
 	useLayoutEffect,
+	useMemo,
 	useRef,
 	useState,
 } from "react";
+import { PinMessageDialog } from "@/components/PinMessageDialog";
 import { avatarForUsername, colorForUsername } from "@/lib/chat/presentation";
 import type {
 	SecretChatItem,
@@ -32,10 +40,15 @@ type Props = {
 	chat: SecretChatItem | undefined;
 	status: SecretStatus;
 	messages: SecretMessage[];
+	/** Pinned messages, newest pin first (shared + this user's personal). */
+	pinned: SecretMessage[];
 	loadMessages: (chatId: string) => Promise<void>;
 	/** Resolves whether older messages may remain. */
 	loadOlder: (chatId: string) => Promise<boolean>;
-	send: (chatId: string, text: string) => Promise<void>;
+	send: (chatId: string, text: string, replyToId?: string) => Promise<void>;
+	edit: (chatId: string, messageId: string, text: string) => Promise<void>;
+	pin: (chatId: string, messageId: string, forBoth: boolean) => Promise<void>;
+	unpin: (chatId: string, messageId: string) => Promise<void>;
 	retry: (chatId: string, localId: string) => Promise<void>;
 	discard: (chatId: string, localId: string) => void;
 	/** The session's per-message delete (for everyone). */
@@ -52,32 +65,46 @@ const STICK_TO_BOTTOM_PX = 120;
  * Plain text only: React escapes it and nothing parses links or formatting,
  * so a secret message can never trigger a fetch (no link previews).
  */
+/** A quote's line: plain text, never parsed (no links, no previews). */
+function quoteText(q: { text: string | null; deleted: boolean }): string {
+	if (q.deleted) return "Message deleted";
+	return q.text ?? "Unable to decrypt";
+}
+
+type RowActions = {
+	onToggleMenu: (id: string | null) => void;
+	onReply: (message: SecretMessage) => void;
+	onPin: (message: SecretMessage, isPinned: boolean) => void;
+	onEdit: (message: SecretMessage) => void;
+	onDelete: (message: SecretMessage) => void;
+	onJump: (id: string) => void;
+	onRetry: (localId: string) => void;
+	onDiscard: (localId: string) => void;
+};
+
 const SecretMessageRow = memo(function SecretMessageRow({
 	message,
 	menuOpen,
-	onToggleMenu,
-	onDelete,
-	onRetry,
-	onDiscard,
+	isPinned,
+	actions: a,
 }: {
 	message: SecretMessage;
 	menuOpen: boolean;
-	onToggleMenu: (id: string | null) => void;
-	onDelete: (message: SecretMessage) => void;
-	onRetry: (localId: string) => void;
-	onDiscard: (localId: string) => void;
+	isPinned: boolean;
+	actions: RowActions;
 }) {
-	const { sendState } = message;
-	// Same "..." button + menu card as the main chat's message actions;
-	// only our own, server-confirmed bubbles can be deleted for everyone.
-	const actions = message.fromMe && sendState === undefined && (
+	const { sendState, replyTo } = message;
+	// Same "..." button + menu card as the main chat's message actions, on
+	// every server-confirmed bubble. Edit/Delete are author-only (the
+	// server enforces both); an undecryptable bubble can't be edited.
+	const actions = sendState === undefined && (
 		<div className="message-actions">
 			<button
 				type="button"
 				className="icon-button message-action"
 				aria-label="Message actions"
 				aria-expanded={menuOpen}
-				onClick={() => onToggleMenu(menuOpen ? null : message.id)}
+				onClick={() => a.onToggleMenu(menuOpen ? null : message.id)}
 			>
 				<MoreHorizontal size={14} />
 			</button>
@@ -87,17 +114,33 @@ const SecretMessageRow = memo(function SecretMessageRow({
 						type="button"
 						className="chat-menu-backdrop"
 						aria-label="Close menu"
-						onClick={() => onToggleMenu(null)}
+						onClick={() => a.onToggleMenu(null)}
 					/>
 					<div className="chat-menu message-menu-card">
-						<button
-							type="button"
-							className="chat-menu-danger"
-							onClick={() => onDelete(message)}
-						>
-							<Trash2 size={14} />
-							Delete
+						<button type="button" onClick={() => a.onReply(message)}>
+							<Reply size={14} />
+							Reply
 						</button>
+						<button type="button" onClick={() => a.onPin(message, isPinned)}>
+							{isPinned ? <PinOff size={14} /> : <Pin size={14} />}
+							{isPinned ? "Unpin message" : "Pin message"}
+						</button>
+						{message.fromMe && message.text !== null && (
+							<button type="button" onClick={() => a.onEdit(message)}>
+								<Pencil size={14} />
+								Edit
+							</button>
+						)}
+						{message.fromMe && (
+							<button
+								type="button"
+								className="chat-menu-danger"
+								onClick={() => a.onDelete(message)}
+							>
+								<Trash2 size={14} />
+								Delete
+							</button>
+						)}
 					</div>
 				</div>
 			)}
@@ -108,16 +151,29 @@ const SecretMessageRow = memo(function SecretMessageRow({
 			data-secret-id={message.id}
 			className={`message-row secret-message-row ${message.fromMe ? "message-row-mine" : ""}`}
 		>
-			{actions}
+			{message.fromMe && actions}
 			<div
 				className={`message-bubble secret-bubble ${message.fromMe ? "bubble-mine" : ""} ${sendState ? `secret-bubble-${sendState}` : ""}`}
 			>
+				{replyTo && (
+					<button
+						type="button"
+						className="reply-quote"
+						onClick={() => a.onJump(replyTo.id)}
+					>
+						<CornerUpLeft size={11} />
+						<span className="reply-quote-text">{quoteText(replyTo)}</span>
+					</button>
+				)}
 				{message.text === null ? (
 					<p className="secret-undecryptable">Unable to decrypt</p>
 				) : (
 					<p>{message.text}</p>
 				)}
 				<span className="message-meta">
+					{message.editedAtMs !== undefined && (
+						<span className="edited-tag">edited</span>
+					)}
 					{message.time}
 					{sendState === "pending" ? (
 						<Clock size={12} aria-label="Sending" />
@@ -128,15 +184,16 @@ const SecretMessageRow = memo(function SecretMessageRow({
 				{sendState === "failed" && (
 					<span className="secret-send-failed" role="alert">
 						Couldn't send
-						<button type="button" onClick={() => onRetry(message.id)}>
+						<button type="button" onClick={() => a.onRetry(message.id)}>
 							Retry
 						</button>
-						<button type="button" onClick={() => onDiscard(message.id)}>
+						<button type="button" onClick={() => a.onDiscard(message.id)}>
 							Delete
 						</button>
 					</span>
 				)}
 			</div>
+			{!message.fromMe && actions}
 		</div>
 	);
 });
@@ -147,9 +204,13 @@ export function SecretChatScreen({
 	chat,
 	status,
 	messages,
+	pinned,
 	loadMessages,
 	loadOlder,
 	send,
+	edit,
+	pin,
+	unpin,
 	retry,
 	discard,
 	deleteMessage,
@@ -168,6 +229,12 @@ export function SecretChatScreen({
 	const [deletingMessage, setDeletingMessage] = useState<SecretMessage | null>(
 		null,
 	);
+	// Composer modes (memory only, like everything decrypted): quoting a
+	// message, or editing one of ours.
+	const [replyTo, setReplyTo] = useState<SecretMessage | null>(null);
+	const [editing, setEditing] = useState<SecretMessage | null>(null);
+	const [pinning, setPinning] = useState<SecretMessage | null>(null);
+	const [pinnedIndex, setPinnedIndex] = useState(0);
 	// The newest page is in (older paging starts only after that).
 	const [ready, setReady] = useState(false);
 	const [olderDone, setOlderDone] = useState(false);
@@ -313,25 +380,108 @@ export function SecretChatScreen({
 		return () => window.removeEventListener("keydown", onKeyDown);
 	}, [overlayOpen]);
 
+	// Locked: drop the composer modes (an edit's draft is decrypted text).
+	useEffect(() => {
+		if (unlocked) return;
+		setReplyTo(null);
+		setPinning(null);
+	}, [unlocked]);
+	useEffect(() => {
+		if (!editing) return;
+		// Locked, or the message went away (deleted): leave edit mode.
+		if (!unlocked || !messages.some((m) => m.id === editing.id)) {
+			setEditing(null);
+			setDraft("");
+		}
+	}, [unlocked, editing, messages]);
+	useEffect(() => {
+		if (replyTo && !messages.some((m) => m.id === replyTo.id)) {
+			setReplyTo(null);
+		}
+	}, [replyTo, messages]);
+
+	const pinnedIds = useMemo(() => new Set(pinned.map((m) => m.id)), [pinned]);
+	const clampedPinnedIndex = pinned.length
+		? Math.min(pinnedIndex, pinned.length - 1)
+		: 0;
+	const activePinned = pinned[clampedPinnedIndex] ?? null;
+
+	/** Scrolls to a loaded bubble and flashes it; no-op if not loaded. */
+	const scrollToMessage = useCallback((id: string) => {
+		const el = scrollRef.current?.querySelector<HTMLElement>(
+			`[data-secret-id="${CSS.escape(id)}"]`,
+		);
+		if (!el) return;
+		el.scrollIntoView({ behavior: "smooth", block: "center" });
+		el.classList.add("message-highlight");
+		setTimeout(() => el.classList.remove("message-highlight"), 1200);
+	}, []);
+
+	function jumpToPinned() {
+		if (!activePinned) return;
+		scrollToMessage(activePinned.id);
+		setPinnedIndex((clampedPinnedIndex + 1) % pinned.length);
+	}
+
+	function cancelComposerMode() {
+		if (editing) {
+			setEditing(null);
+			setDraft("");
+		} else {
+			setReplyTo(null);
+		}
+	}
+
 	// Stable row callbacks, so memoized rows don't re-render on each draft
 	// keystroke.
-	const requestDeleteMessage = useCallback((message: SecretMessage) => {
-		setMessageMenuId(null);
-		setDeletingMessage(message);
-	}, []);
-	const retryMessage = useCallback(
-		(localId: string) => {
-			setError(null);
-			retry(chatId, localId).catch(() =>
-				setError("Not connected — couldn't send. Try again."),
-			);
-		},
-		[chatId, retry],
+	const rowActions = useMemo<RowActions>(
+		() => ({
+			onToggleMenu: setMessageMenuId,
+			onReply: (message) => {
+				setMessageMenuId(null);
+				setReplyTo(message);
+				inputRef.current?.focus();
+			},
+			onPin: (message, isPinned) => {
+				setMessageMenuId(null);
+				if (isPinned) {
+					unpin(chatId, message.id).catch(() =>
+						setError("Couldn't unpin — try again."),
+					);
+				} else {
+					setPinning(message);
+				}
+			},
+			onEdit: (message) => {
+				setMessageMenuId(null);
+				setReplyTo(null);
+				setEditing(message);
+				setDraft(message.text ?? "");
+				inputRef.current?.focus();
+			},
+			onDelete: (message) => {
+				setMessageMenuId(null);
+				setDeletingMessage(message);
+			},
+			onJump: scrollToMessage,
+			onRetry: (localId) => {
+				setError(null);
+				retry(chatId, localId).catch(() =>
+					setError("Not connected — couldn't send. Try again."),
+				);
+			},
+			onDiscard: (localId) => discard(chatId, localId),
+		}),
+		[chatId, retry, discard, unpin, scrollToMessage],
 	);
-	const discardMessage = useCallback(
-		(localId: string) => discard(chatId, localId),
-		[chatId, discard],
-	);
+	const cancelPinning = useCallback(() => setPinning(null), []);
+	function confirmPin(forBoth: boolean) {
+		if (!pinning) return;
+		pin(chatId, pinning.id, forBoth).catch(() =>
+			setError("Couldn't pin — try again."),
+		);
+		setPinning(null);
+	}
 
 	// Keep the newest message in view while the user is at the bottom.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: runs when the list grows
@@ -354,9 +504,17 @@ export function SecretChatScreen({
 		setSending(true);
 		setError(null);
 		try {
-			await send(chatId, text);
-			setDraft("");
-			stickRef.current = true;
+			if (editing) {
+				// The bubble updates when the server's MessageEdited comes back.
+				if (text !== editing.text) await edit(chatId, editing.id, text);
+				setEditing(null);
+				setDraft("");
+			} else {
+				await send(chatId, text, replyTo?.id);
+				setDraft("");
+				setReplyTo(null);
+				stickRef.current = true;
+			}
 		} catch (err) {
 			// Nothing was sent: the draft stays for another try.
 			const message = err instanceof Error ? err.message : "";
@@ -460,6 +618,46 @@ export function SecretChatScreen({
 				</div>
 			</header>
 
+			{unlocked && activePinned && (
+				<div className="pinned-message-bar">
+					<button
+						type="button"
+						className="pinned-message-jump"
+						onClick={jumpToPinned}
+					>
+						<Pin size={14} />
+						<span className="pinned-message-copy">
+							<strong>
+								Pinned message
+								{activePinned.personalPin && (
+									<span className="pinned-personal-hint">· only you</span>
+								)}
+							</strong>
+							<span className="pinned-message-text">
+								{activePinned.text ?? "Unable to decrypt"}
+							</span>
+						</span>
+						{pinned.length > 1 && (
+							<span className="pinned-message-count">
+								{clampedPinnedIndex + 1}/{pinned.length}
+							</span>
+						)}
+					</button>
+					<button
+						type="button"
+						className="icon-button"
+						aria-label="Unpin message"
+						onClick={() =>
+							unpin(chatId, activePinned.id).catch(() =>
+								setError("Couldn't unpin — try again."),
+							)
+						}
+					>
+						<X size={14} />
+					</button>
+				</div>
+			)}
+
 			<div
 				className="message-scroll secret-scroll"
 				ref={scrollRef}
@@ -510,10 +708,8 @@ export function SecretChatScreen({
 								key={message.id}
 								message={message}
 								menuOpen={messageMenuId === message.id}
-								onToggleMenu={setMessageMenuId}
-								onDelete={requestDeleteMessage}
-								onRetry={retryMessage}
-								onDiscard={discardMessage}
+								isPinned={message.pinned === true || pinnedIds.has(message.id)}
+								actions={rowActions}
 							/>
 						))}
 					</div>
@@ -522,6 +718,45 @@ export function SecretChatScreen({
 
 			<div className="composer-wrap">
 				{error && <p className="media-error-banner">{error}</p>}
+				{editing && (
+					<div className="reply-compose-bar">
+						<Pencil size={14} />
+						<div className="reply-compose-text">
+							<span className="reply-compose-author">Editing message</span>
+						</div>
+						<button
+							type="button"
+							className="icon-button"
+							onClick={cancelComposerMode}
+							aria-label="Cancel edit"
+						>
+							<X size={16} />
+						</button>
+					</div>
+				)}
+				{replyTo && !editing && (
+					<div className="reply-compose-bar">
+						<CornerUpLeft size={14} />
+						<div className="reply-compose-text">
+							<span className="reply-compose-author">
+								{replyTo.fromMe ? "You" : name}
+							</span>
+							<span className="reply-compose-snippet">
+								{replyTo.text === null
+									? "Unable to decrypt"
+									: replyTo.text.split("\n")[0]}
+							</span>
+						</div>
+						<button
+							type="button"
+							className="icon-button"
+							onClick={cancelComposerMode}
+							aria-label="Cancel reply"
+						>
+							<X size={16} />
+						</button>
+					</div>
+				)}
 				<form className="composer secret-composer" onSubmit={submit}>
 					<div className="composer-input-area">
 						<textarea
@@ -537,6 +772,11 @@ export function SecretChatScreen({
 								if (error) setError(null);
 							}}
 							onKeyDown={(e) => {
+								if (e.key === "Escape" && (editing || replyTo)) {
+									e.preventDefault();
+									cancelComposerMode();
+									return;
+								}
 								if (
 									e.key === "Enter" &&
 									!e.shiftKey &&
@@ -558,6 +798,16 @@ export function SecretChatScreen({
 					</button>
 				</form>
 			</div>
+
+			{pinning && (
+				<PinMessageDialog
+					partnerName={name}
+					onCancel={cancelPinning}
+					onConfirm={confirmPin}
+					overlayClassName="secret-overlay"
+					cardClassName="secret-dialog"
+				/>
+			)}
 
 			{deletingMessage && (
 				<div className="modal-overlay secret-overlay">

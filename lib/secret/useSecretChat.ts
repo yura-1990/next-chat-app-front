@@ -9,8 +9,11 @@ import { useEffect, useMemo, useState } from "react";
 import {
 	type ApiMessage,
 	listMessages,
+	listPinnedMessages,
 	MESSAGE_PAGE_SIZE,
 	markChatRead,
+	pinMessage,
+	unpinMessage,
 } from "@/lib/chat/api";
 import { playNotificationSound, type SoundTheme } from "@/lib/chat/sound";
 import type { MessageCreated } from "@/lib/proto/chat";
@@ -29,6 +32,16 @@ import {
 	wrapChatKey,
 	wrapPrivateKey,
 } from "@/lib/secret/crypto";
+import {
+	applyDelete,
+	applyEdit,
+	type SecretMessage,
+	type SecretReply,
+	sameMessage,
+	setPinnedFlag,
+} from "@/lib/secret/messageOps";
+
+export type { SecretMessage, SecretReply };
 
 export type SecretStatus = "loading" | "no_keys" | "locked" | "unlocked";
 
@@ -40,21 +53,6 @@ export type SecretChatItem = {
 	unreadCount: number;
 	lastSnippet: string | null;
 	lastAtMs: number | null;
-};
-
-export type SecretMessage = {
-	id: string;
-	/** null = "Unable to decrypt" */
-	text: string | null;
-	fromMe: boolean;
-	time: string;
-	createdAtMs: number;
-	/**
-	 * Local-only bubble for a message we sent (id `local:<client_nonce>`):
-	 * "pending" until the server echoes it back, "failed" if no echo came in
-	 * time. Absent on messages from the server.
-	 */
-	sendState?: "pending" | "failed";
 };
 
 export type OpenResult =
@@ -69,6 +67,13 @@ export type SecretRouter = {
 	refresh(): Promise<void>;
 	onMessage(m: MessageCreated): void;
 	onDeleted(chatId: string, messageId: string): void;
+	/** `body` is the new `sc1.` ciphertext. */
+	onEdited(
+		chatId: string,
+		messageId: string,
+		body: string,
+		editedAtMs: number,
+	): void;
 };
 
 export type UseSecretChatOptions = {
@@ -79,7 +84,9 @@ export type UseSecretChatOptions = {
 	 * Sends the ciphertext and returns the client_nonce it used; throws
 	 * "Not connected" if the socket isn't open (nothing was sent).
 	 */
-	sendCiphertext: (chatId: string, body: string) => string;
+	sendCiphertext: (chatId: string, body: string, replyToId?: string) => string;
+	/** Sends an edit's new ciphertext; throws "Not connected" like send. */
+	editCiphertext: (chatId: string, messageId: string, body: string) => void;
 	/** The secret chat on screen: its incoming messages don't bump unread. */
 	activeChatId?: string | null;
 	/** Notification sound for incoming messages. Defaults to "chime". */
@@ -103,7 +110,16 @@ type Outgoing = {
 	/** `local:<nonce>`, the bubble's id. */
 	id: string;
 	text: string;
+	replyToId?: string;
 	timer: ReturnType<typeof setTimeout> | null;
+};
+
+/** The parts of a server reply preview the vault needs. */
+type ReplySource = {
+	messageId: string;
+	authorId: string;
+	text: string;
+	deleted: boolean;
 };
 
 const EMPTY_MESSAGES: SecretMessage[] = [];
@@ -217,6 +233,7 @@ type UiSetters = {
 	setStatus: (s: SecretStatus) => void;
 	setChats: (c: SecretChatItem[]) => void;
 	setMessages: (m: ReadonlyMap<string, SecretMessage[]>) => void;
+	setPinned: (m: ReadonlyMap<string, SecretMessage[]>) => void;
 };
 
 /**
@@ -233,6 +250,9 @@ class Vault {
 		sendCiphertext: () => {
 			throw new Error("Not connected");
 		},
+		editCiphertext: () => {
+			throw new Error("Not connected");
+		},
 	};
 
 	private session = 0;
@@ -243,8 +263,16 @@ class Vault {
 	private privateKey: CryptoKey | null = null;
 	private readonly chatKeys = new Map<string, CryptoKey>();
 	private readonly chatKeysPending = new Map<string, Promise<CryptoKey>>();
-	/** Decrypted text by message id; null = failed with a valid chat key. */
-	private readonly plain = new Map<string, string | null>();
+	/**
+	 * Decrypted text by message id, for the ciphertext it came from (an edit
+	 * changes the body, which invalidates the entry). Shared by bubbles and
+	 * reply quotes: a quote's ciphertext is the original message's body.
+	 * text null = failed with a valid chat key.
+	 */
+	private readonly plain = new Map<
+		string,
+		{ body: string; text: string | null }
+	>();
 	/** Chats whose messages are on screen, so live messages get appended. */
 	private readonly loaded = new Set<string>();
 	/** Chats deleted this session; their late events are ignored. */
@@ -259,6 +287,8 @@ class Vault {
 	private chats: SecretChatItem[] = EMPTY_CHATS;
 	private chatIds = new Set<string>();
 	private messageMap: ReadonlyMap<string, SecretMessage[]> = EMPTY_MESSAGE_MAP;
+	/** Pinned messages per chat, oldest pin first (decrypted: memory only). */
+	private pinnedMap: ReadonlyMap<string, SecretMessage[]> = EMPTY_MESSAGE_MAP;
 	private fetchSeq = 0;
 	private refreshInflight: Promise<void> | null = null;
 	private bundleRetryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -292,6 +322,29 @@ class Vault {
 		this.ui.setMessages(next);
 	}
 
+	private commitPinned(
+		chatId: string,
+		list: SecretMessage[] | undefined,
+	): void {
+		if (this.pinnedMap.get(chatId) === list) return;
+		const next = new Map(this.pinnedMap);
+		if (list) next.set(chatId, list);
+		else next.delete(chatId);
+		this.pinnedMap = next;
+		this.ui.setPinned(next);
+	}
+
+	/** Applies `fn` to a chat's shown messages and pinned list. */
+	private patchChat(
+		chatId: string,
+		fn: (list: SecretMessage[]) => SecretMessage[],
+	): void {
+		const list = this.messageMap.get(chatId);
+		if (list) this.commitMessages(chatId, fn(list));
+		const pins = this.pinnedMap.get(chatId);
+		if (pins) this.commitPinned(chatId, fn(pins));
+	}
+
 	private wipeSecrets(): void {
 		this.epoch++;
 		this.privateKey = null;
@@ -309,6 +362,10 @@ class Vault {
 		if (this.messageMap.size > 0) {
 			this.messageMap = EMPTY_MESSAGE_MAP;
 			this.ui.setMessages(EMPTY_MESSAGE_MAP);
+		}
+		if (this.pinnedMap.size > 0) {
+			this.pinnedMap = EMPTY_MESSAGE_MAP;
+			this.ui.setPinned(EMPTY_MESSAGE_MAP);
 		}
 	}
 
@@ -442,8 +499,13 @@ class Vault {
 		}
 		for (const m of this.messageMap.get(chatId) ?? EMPTY_MESSAGES) {
 			this.plain.delete(m.id);
+			if (m.replyTo) this.plain.delete(m.replyTo.id);
+		}
+		for (const m of this.pinnedMap.get(chatId) ?? EMPTY_MESSAGES) {
+			this.plain.delete(m.id);
 		}
 		this.commitMessages(chatId, undefined);
+		this.commitPinned(chatId, undefined);
 		if (this.chatIds.has(chatId)) {
 			this.commitChats(this.chats.filter((c) => c.chatId !== chatId));
 		}
@@ -478,7 +540,10 @@ class Vault {
 		return load;
 	}
 
-	/** Memoized by message id. `key === null` (fetch failed) isn't memoized. */
+	/**
+	 * Memoized by message id + body. `key === null` (fetch failed) isn't
+	 * memoized.
+	 */
 	private async decrypt(
 		key: CryptoKey | null,
 		chatId: string,
@@ -488,7 +553,7 @@ class Vault {
 		epoch: number,
 	): Promise<string | null> {
 		const memo = this.plain.get(id);
-		if (memo !== undefined) return memo;
+		if (memo !== undefined && memo.body === body) return memo.text;
 		if (!key) return null;
 		let text: string | null;
 		try {
@@ -496,8 +561,85 @@ class Vault {
 		} catch {
 			text = null;
 		}
-		if (epoch === this.epoch) this.plain.set(id, text);
+		if (epoch === this.epoch) this.plain.set(id, { body, text });
 		return text;
+	}
+
+	/**
+	 * A reply quote: the preview's text is the original message's own
+	 * ciphertext, so it decrypts with the original author's AAD.
+	 */
+	private async decryptReply(
+		key: CryptoKey | null,
+		chatId: string,
+		src: ReplySource,
+		userId: string,
+		epoch: number,
+	): Promise<SecretReply> {
+		const text = src.deleted
+			? null
+			: await this.decrypt(
+					key,
+					chatId,
+					src.messageId,
+					src.authorId,
+					src.text,
+					epoch,
+				);
+		return {
+			id: src.messageId,
+			authorId: src.authorId,
+			fromMe: src.authorId === userId,
+			text,
+			deleted: src.deleted,
+		};
+	}
+
+	/**
+	 * One server message, body and quote decrypted together. Returns `old`
+	 * when nothing it renders changed.
+	 */
+	private async fromApi(
+		chatId: string,
+		m: ApiMessage,
+		key: CryptoKey | null,
+		userId: string,
+		epoch: number,
+		old: SecretMessage | undefined,
+	): Promise<SecretMessage> {
+		const [text, replyTo] = await Promise.all([
+			this.decrypt(key, chatId, m.id, m.authorId, m.text, epoch),
+			m.replyPreview
+				? this.decryptReply(key, chatId, m.replyPreview, userId, epoch)
+				: undefined,
+		]);
+		const next: SecretMessage = {
+			id: m.id,
+			authorId: m.authorId,
+			text,
+			fromMe: m.authorId === userId,
+			time: formatTime(m.createdAtMs),
+			createdAtMs: m.createdAtMs,
+			replyTo,
+			editedAtMs: m.editedAtMs ?? undefined,
+			pinned: m.pinned || undefined,
+			personalPin: m.personal || undefined,
+		};
+		return old && sameMessage(old, next) ? old : next;
+	}
+
+	/** The author of a message this chat shows (bubble, quote or pin). */
+	private authorOf(chatId: string, messageId: string): string | undefined {
+		for (const list of [
+			this.messageMap.get(chatId),
+			this.pinnedMap.get(chatId),
+		]) {
+			for (const m of list ?? EMPTY_MESSAGES) {
+				if (m.id === messageId) return m.authorId;
+				if (m.replyTo?.id === messageId) return m.replyTo.authorId;
+			}
+		}
+		return undefined;
 	}
 
 	/** Token/session/epoch as they were when a user action started. */
@@ -745,29 +887,42 @@ class Vault {
 			if (m.deleted || m.isSystem) removed.add(m.id);
 			else live.push(m);
 		}
+		// Bodies and reply quotes all decrypt in this one batch (memoized).
 		const decrypted = await Promise.all(
-			live.map(async (m): Promise<SecretMessage> => {
-				const old = shownById.get(m.id);
-				if (old && old.text !== null) return old;
-				const text = await this.decrypt(
-					key,
-					chatId,
-					m.id,
-					m.authorId,
-					m.text,
-					epoch,
-				);
-				if (old && old.text === text) return old;
-				return {
-					id: m.id,
-					text,
-					fromMe: m.authorId === userId,
-					time: formatTime(m.createdAtMs),
-					createdAtMs: m.createdAtMs,
-				};
-			}),
+			live.map((m) =>
+				this.fromApi(chatId, m, key, userId, epoch, shownById.get(m.id)),
+			),
 		);
 		return { decrypted, removed };
+	}
+
+	/** The pinned list, decrypted; the current array back if unchanged. */
+	private async decryptPinned(
+		chatId: string,
+		page: ApiMessage[],
+		key: CryptoKey | null,
+		userId: string,
+		epoch: number,
+	): Promise<SecretMessage[]> {
+		const shown = this.pinnedMap.get(chatId) ?? EMPTY_MESSAGES;
+		const shownById = new Map(shown.map((m) => [m.id, m]));
+		const next = await Promise.all(
+			page
+				.filter((m) => !m.deleted && !m.isSystem)
+				.map((m) =>
+					this.fromApi(
+						chatId,
+						{ ...m, pinned: true },
+						key,
+						userId,
+						epoch,
+						shownById.get(m.id),
+					),
+				),
+		);
+		const same =
+			next.length === shown.length && next.every((m, i) => m === shown[i]);
+		return same ? shown : next;
 	}
 
 	/** Records a fetched page's paging cursor (oldest id, more or not). */
@@ -793,10 +948,14 @@ class Vault {
 		this.loaded.add(chatId);
 		let page: ApiMessage[];
 		let key: CryptoKey | null;
+		let pinnedPage: ApiMessage[] | null;
 		try {
-			[page, key] = await Promise.all([
+			// Pins are fetched on open, like the main chat (no pin push);
+			// a failed pin fetch just keeps the bar as it was.
+			[page, key, pinnedPage] = await Promise.all([
 				listMessages(token, chatId),
 				this.chatKey(chatId).catch(() => null),
+				listPinnedMessages(token, chatId).catch(() => null),
 			]);
 		} catch (err) {
 			if (epoch === this.epoch) this.loaded.delete(chatId);
@@ -804,14 +963,14 @@ class Vault {
 		}
 		if (epoch !== this.epoch) return;
 
-		const { decrypted, removed } = await this.decryptPage(
-			chatId,
-			page,
-			key,
-			userId,
-			epoch,
-		);
+		const [{ decrypted, removed }, pinned] = await Promise.all([
+			this.decryptPage(chatId, page, key, userId, epoch),
+			pinnedPage
+				? this.decryptPinned(chatId, pinnedPage, key, userId, epoch)
+				: null,
+		]);
 		if (epoch !== this.epoch || !this.loaded.has(chatId)) return;
+		if (pinned) this.commitPinned(chatId, pinned);
 		this.notePage(chatId, page, false);
 		for (const id of removed) this.plain.delete(id);
 		this.commitMessages(
@@ -893,26 +1052,109 @@ class Vault {
 	 * too long or not connected. On success a pending bubble with the typed
 	 * text shows until the server echoes the message back.
 	 */
-	send = async (chatId: string, text: string): Promise<void> => {
+	send = async (
+		chatId: string,
+		text: string,
+		replyToId?: string,
+	): Promise<void> => {
 		const userId = this.live.userId;
 		if (!this.privateKey || !userId) throw new Error("Secret Chat is locked");
 		if (!text.trim()) return;
 		const epoch = this.epoch;
+		const body = await this.encryptMine(chatId, text, userId);
+		if (epoch !== this.epoch) throw new Error("Secret Chat is locked");
+		const nonce = this.live.sendCiphertext(chatId, body, replyToId);
+		// Synchronous from here on, so the echo can't beat the entry.
+		this.addOutgoing(chatId, nonce, text, userId, replyToId);
+	};
+
+	/** Encrypts as `userId` (AAD chatId:userId) within the size cap. */
+	private async encryptMine(
+		chatId: string,
+		text: string,
+		userId: string,
+	): Promise<string> {
 		const key = await this.chatKey(chatId);
 		const body = await encryptMessage(key, text, chatId, userId);
-		if (epoch !== this.epoch) throw new Error("Secret Chat is locked");
 		// The body is pure ASCII (prefix + base64), so length === bytes.
 		if (body.length > MAX_BODY_BYTES) throw new Error("Message is too long");
-		const nonce = this.live.sendCiphertext(chatId, body);
-		// Synchronous from here on, so the echo can't beat the entry.
-		this.addOutgoing(chatId, nonce, text);
+		return body;
+	}
+
+	/**
+	 * Re-encrypts our own message with new text and sends the edit. Throws
+	 * (nothing sent) if locked, too long or not connected. The bubble
+	 * changes when the server's MessageEdited comes back, as in the main
+	 * chat.
+	 */
+	edit = async (
+		chatId: string,
+		messageId: string,
+		text: string,
+	): Promise<void> => {
+		const userId = this.live.userId;
+		if (!this.privateKey || !userId) throw new Error("Secret Chat is locked");
+		if (!text.trim()) return;
+		const epoch = this.epoch;
+		const body = await this.encryptMine(chatId, text, userId);
+		if (epoch !== this.epoch) throw new Error("Secret Chat is locked");
+		this.live.editCiphertext(chatId, messageId, body);
+		// We know the plaintext: the echo needn't be decrypted.
+		this.plain.set(messageId, { body, text });
+	};
+
+	/**
+	 * `forBoth` false = a personal pin only this user sees. The pinned list
+	 * is newest pin first, like the server's.
+	 */
+	pin = async (
+		chatId: string,
+		messageId: string,
+		forBoth: boolean,
+	): Promise<void> => {
+		const token = this.requireToken();
+		const epoch = this.epoch;
+		await pinMessage(token, chatId, messageId, forBoth);
+		if (epoch !== this.epoch) return;
+		const target = (this.messageMap.get(chatId) ?? EMPTY_MESSAGES).find(
+			(m) => m.id === messageId,
+		);
+		const pins = (this.pinnedMap.get(chatId) ?? EMPTY_MESSAGES).filter(
+			(m) => m.id !== messageId,
+		);
+		if (target) {
+			this.commitPinned(chatId, [
+				{ ...target, pinned: true, personalPin: !forBoth || undefined },
+				...pins,
+			]);
+		}
+		const list = this.messageMap.get(chatId);
+		if (list) this.commitMessages(chatId, setPinnedFlag(list, messageId, true));
+	};
+
+	unpin = async (chatId: string, messageId: string): Promise<void> => {
+		const token = this.requireToken();
+		const epoch = this.epoch;
+		await unpinMessage(token, chatId, messageId);
+		if (epoch !== this.epoch) return;
+		const pins = this.pinnedMap.get(chatId);
+		if (pins?.some((m) => m.id === messageId)) {
+			this.commitPinned(
+				chatId,
+				pins.filter((m) => m.id !== messageId),
+			);
+		}
+		const list = this.messageMap.get(chatId);
+		if (list) {
+			this.commitMessages(chatId, setPinnedFlag(list, messageId, false));
+		}
 	};
 
 	/** Re-sends a failed bubble; a new pending bubble replaces it. */
 	retry = async (chatId: string, localId: string): Promise<void> => {
 		const out = this.outbox.get(localId.slice(LOCAL_ID_PREFIX.length));
 		if (!out || out.chatId !== chatId) return;
-		await this.send(chatId, out.text);
+		await this.send(chatId, out.text, out.replyToId);
 		this.discard(chatId, localId);
 	};
 
@@ -922,22 +1164,43 @@ class Vault {
 		this.removeLocal(chatId, localId);
 	};
 
-	private addOutgoing(chatId: string, nonce: string, text: string): void {
+	private addOutgoing(
+		chatId: string,
+		nonce: string,
+		text: string,
+		userId: string,
+		replyToId: string | undefined,
+	): void {
 		const id = `${LOCAL_ID_PREFIX}${nonce}`;
 		const timer = setTimeout(
 			() => this.failOutgoing(nonce),
 			SEND_ECHO_TIMEOUT_MS,
 		);
-		this.outbox.set(nonce, { chatId, id, text, timer });
+		this.outbox.set(nonce, { chatId, id, text, replyToId, timer });
+		const shown = this.messageMap.get(chatId) ?? EMPTY_MESSAGES;
+		// The pending bubble quotes what's on screen; the echo brings the
+		// server's own preview.
+		const target =
+			replyToId === undefined
+				? undefined
+				: shown.find((m) => m.id === replyToId);
 		const createdAtMs = Date.now();
 		this.commitMessages(
 			chatId,
-			insertMessage(this.messageMap.get(chatId) ?? EMPTY_MESSAGES, {
+			insertMessage(shown, {
 				id,
+				authorId: userId,
 				text,
 				fromMe: true,
 				time: formatTime(createdAtMs),
 				createdAtMs,
+				replyTo: target && {
+					id: target.id,
+					authorId: target.authorId,
+					fromMe: target.fromMe,
+					text: target.text,
+					deleted: false,
+				},
 				sendState: "pending",
 			}),
 		);
@@ -1059,11 +1322,30 @@ class Vault {
 		const id = String(m.id);
 		// We know what we typed: no need to decrypt our own echo. The outbox
 		// is wiped on every lock, so the entry belongs to this epoch.
-		if (outgoing) this.plain.set(id, outgoing.text);
+		if (outgoing) this.plain.set(id, { body: m.text, text: outgoing.text });
+		const preview = m.replyPreview;
 		void this.chatKey(chatId)
 			.catch(() => null)
-			.then((key) => this.decrypt(key, chatId, id, authorId, m.text, epoch))
-			.then((text) => {
+			.then((key) =>
+				Promise.all([
+					this.decrypt(key, chatId, id, authorId, m.text, epoch),
+					preview
+						? this.decryptReply(
+								key,
+								chatId,
+								{
+									messageId: String(preview.messageId),
+									authorId: String(preview.authorId),
+									text: preview.text,
+									deleted: preview.deleted,
+								},
+								userId,
+								epoch,
+							)
+						: undefined,
+				]),
+			)
+			.then(([text, replyTo]) => {
 				if (epoch !== this.epoch || !this.loaded.has(chatId)) return;
 				const shown = this.messageMap.get(chatId) ?? EMPTY_MESSAGES;
 				const list = outgoing
@@ -1073,10 +1355,12 @@ class Vault {
 					chatId,
 					insertMessage(list, {
 						id,
+						authorId,
 						text,
 						fromMe,
 						time: formatTime(createdAtMs),
 						createdAtMs,
+						replyTo,
 					}),
 				);
 			});
@@ -1084,14 +1368,40 @@ class Vault {
 
 	private onDeleted = (chatId: string, messageId: string): void => {
 		this.plain.delete(messageId);
-		const list = this.messageMap.get(chatId);
-		if (list?.some((m) => m.id === messageId)) {
-			this.commitMessages(
-				chatId,
-				list.filter((m) => m.id !== messageId),
-			);
-		}
+		// Drops the bubble and the pin; quotes of it turn into deleted quotes.
+		this.patchChat(chatId, (list) => applyDelete(list, messageId));
 		// The list snippet may have been this message; let the server say.
+		void this.refresh().catch(() => {});
+	};
+
+	private onEdited = (
+		chatId: string,
+		messageId: string,
+		body: string,
+		editedAtMs: number,
+	): void => {
+		const userId = this.live.userId;
+		// Nothing on screen knows the author (the edit event doesn't carry
+		// it): drop any stale memo; the next load decrypts the new body.
+		const authorId = this.authorOf(chatId, messageId);
+		if (!this.privateKey || !userId || authorId === undefined) {
+			this.plain.delete(messageId);
+			return;
+		}
+		const epoch = this.epoch;
+		void this.chatKey(chatId)
+			.catch(() => null)
+			.then((key) =>
+				this.decrypt(key, chatId, messageId, authorId, body, epoch),
+			)
+			.then((text) => {
+				if (epoch !== this.epoch) return;
+				// Bubble, quotes of it and the pinned bar all follow the edit.
+				this.patchChat(chatId, (list) =>
+					applyEdit(list, messageId, text, editedAtMs),
+				);
+			});
+		// The list snippet may be this message's old ciphertext.
 		void this.refresh().catch(() => {});
 	};
 
@@ -1100,6 +1410,8 @@ class Vault {
 		refresh: () => this.refresh(),
 		onMessage: (m) => this.onMessage(m),
 		onDeleted: (chatId, messageId) => this.onDeleted(chatId, messageId),
+		onEdited: (chatId, messageId, body, editedAtMs) =>
+			this.onEdited(chatId, messageId, body, editedAtMs),
 	};
 }
 
@@ -1121,7 +1433,11 @@ export function useSecretChat(opts: UseSecretChatOptions): {
 	messages(chatId: string): SecretMessage[];
 	loadMessages(chatId: string): Promise<void>;
 	loadOlder(chatId: string): Promise<boolean>;
-	send(chatId: string, text: string): Promise<void>;
+	pinned(chatId: string): SecretMessage[];
+	send(chatId: string, text: string, replyToId?: string): Promise<void>;
+	edit(chatId: string, messageId: string, text: string): Promise<void>;
+	pin(chatId: string, messageId: string, forBoth: boolean): Promise<void>;
+	unpin(chatId: string, messageId: string): Promise<void>;
 	retry(chatId: string, localId: string): Promise<void>;
 	discard(chatId: string, localId: string): void;
 	deleteChat(chatId: string): Promise<void>;
@@ -1131,8 +1447,10 @@ export function useSecretChat(opts: UseSecretChatOptions): {
 	const [chats, setChats] = useState<SecretChatItem[]>(EMPTY_CHATS);
 	const [messageMap, setMessages] =
 		useState<ReadonlyMap<string, SecretMessage[]>>(EMPTY_MESSAGE_MAP);
+	const [pinnedMap, setPinned] =
+		useState<ReadonlyMap<string, SecretMessage[]>>(EMPTY_MESSAGE_MAP);
 	const [vault] = useState(
-		() => new Vault({ setStatus, setChats, setMessages }),
+		() => new Vault({ setStatus, setChats, setMessages, setPinned }),
 	);
 
 	// Latest options for the vault's async work and stable callbacks. Runs
@@ -1171,11 +1489,15 @@ export function useSecretChat(opts: UseSecretChatOptions): {
 			messages: (chatId: string) => messageMap.get(chatId) ?? EMPTY_MESSAGES,
 			loadMessages: vault.loadMessages,
 			loadOlder: vault.loadOlder,
+			pinned: (chatId: string) => pinnedMap.get(chatId) ?? EMPTY_MESSAGES,
 			send: vault.send,
+			edit: vault.edit,
+			pin: vault.pin,
+			unpin: vault.unpin,
 			retry: vault.retry,
 			discard: vault.discard,
 			deleteChat: vault.deleteChat,
 		}),
-		[vault, status, chats, unreadTotal, messageMap],
+		[vault, status, chats, unreadTotal, messageMap, pinnedMap],
 	);
 }

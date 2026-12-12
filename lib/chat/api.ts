@@ -78,6 +78,8 @@ type RawMessage = {
 	deleted: boolean;
 	kind: string;
 	pinned: boolean;
+	/** Only in the pinned list: a pin only the caller sees. */
+	personal?: boolean;
 };
 
 export type ChatSummary = {
@@ -151,6 +153,8 @@ export type ApiMessage = {
 	deleted: boolean;
 	isSystem: boolean;
 	pinned: boolean;
+	/** Pinned list only: a personal pin (visible to the caller alone). */
+	personal: boolean;
 };
 
 function mediaFromRaw(media: RawMedia | null): ApiMedia | null {
@@ -195,6 +199,7 @@ function messageFromRaw(m: RawMessage): ApiMessage {
 		deleted: m.deleted,
 		isSystem: m.kind === "system",
 		pinned: m.pinned,
+		personal: m.personal ?? false,
 	};
 }
 
@@ -301,14 +306,20 @@ export async function listPinnedMessages(
 	return body.map(messageFromRaw);
 }
 
+/**
+ * `forBoth` false pins it for the caller only (a personal pin the other
+ * member never sees); true is the shared, chat-wide pin.
+ */
 export async function pinMessage(
 	token: string,
 	chatId: string,
 	messageId: string,
+	forBoth = true,
 ): Promise<void> {
 	await request(`/chats/${chatId}/messages/${messageId}/pin`, {
 		method: "POST",
 		token,
+		body: JSON.stringify({ for_both: forBoth }),
 	});
 }
 

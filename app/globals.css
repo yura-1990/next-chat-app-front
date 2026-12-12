@@ -3153,6 +3153,31 @@ textarea:focus-visible {
 	line-height: 1.5;
 }
 
+/* "Also pin for <name>" in the pin-message dialog. */
+.pin-dialog-check {
+	display: flex;
+	align-items: center;
+	gap: 9px;
+	color: var(--ink);
+	font-size: calc(12.5px * var(--text-scale, 1));
+	cursor: pointer;
+}
+
+.pin-dialog-check input {
+	width: 16px;
+	height: 16px;
+	margin: 0;
+	accent-color: var(--accent);
+	cursor: pointer;
+}
+
+/* A personal pin in the pinned bar: visible to the caller only. */
+.pinned-personal-hint {
+	margin-left: 6px;
+	color: var(--muted);
+	font-weight: 500;
+}
+
 .modal-error {
 	margin: -6px 0 0;
 	color: #c4453c;

@@ -80,6 +80,8 @@ export type UIMessage = {
 	// (see `ChatService::pin_message`). Always false for a message that
 	// just arrived live; pin state only ever comes from a fetch.
 	pinned?: boolean;
+	// Pinned list only: a personal pin ("pin for me") nobody else sees.
+	personalPin?: boolean;
 };
 
 function mediaFromProto(media: {
@@ -174,6 +176,7 @@ function uiMessageFromApi(m: api.ApiMessage, myUserId: string): UIMessage {
 		deleted: m.deleted,
 		isSystem: m.isSystem,
 		pinned: m.pinned,
+		personalPin: m.personal || undefined,
 	};
 }
 
@@ -187,7 +190,8 @@ export type UIConversation = {
 	time: string;
 	status: "online";
 	messages: UIMessage[];
-	// Every currently pinned message in this chat, oldest pin first — kept
+	// Every currently pinned message in this chat (shared + this user's
+	// personal pins), newest pin first — kept
 	// separately from `messages` since a pinned message can be older than
 	// anything `messages` has paged in yet (see `loadOlderMessages`).
 	pinnedMessages: UIMessage[];
@@ -930,6 +934,16 @@ export function useChatSession(
 					envelope.payload?.$case === "messageEdited"
 				) {
 					const e = envelope.payload.messageEdited;
+					const editedRouter = secretRouterRef?.current;
+					if (editedRouter?.isSecret(String(e.chatId))) {
+						editedRouter.onEdited(
+							String(e.chatId),
+							String(e.id),
+							e.text,
+							Number(e.editedAtMs),
+						);
+						return;
+					}
 					updateMessageInPlace(String(e.chatId), String(e.id), (m) => ({
 						...m,
 						text: e.text,
@@ -1262,18 +1276,24 @@ export function useChatSession(
 		async (
 			chatId: string,
 			message: UIMessage,
+			// false = a personal pin only this user sees ("pin for me").
+			forBoth = true,
 		): Promise<{ ok: true } | { ok: false; error: string }> => {
 			if (!session) return { ok: false, error: "not signed in" };
 			try {
-				await api.pinMessage(session.token, chatId, message.id);
+				await api.pinMessage(session.token, chatId, message.id, forBoth);
 				setConversations((current) => {
 					const existing = current[chatId];
 					if (!existing) return current;
-					const pinnedMessages = existing.pinnedMessages.some(
-						(m) => m.id === message.id,
-					)
-						? existing.pinnedMessages
-						: [...existing.pinnedMessages, { ...message, pinned: true }];
+					// Newest pin first, same order as GET .../pinned.
+					const pinnedMessages = [
+						{
+							...message,
+							pinned: true,
+							personalPin: !forBoth || undefined,
+						},
+						...existing.pinnedMessages.filter((m) => m.id !== message.id),
+					];
 					return {
 						...current,
 						[chatId]: {
@@ -1737,13 +1757,33 @@ export function useChatSession(
 	// Secret chat ciphertext (`sc1.…`) goes out as an ordinary message body.
 	// Returns the client_nonce (the vault matches the echo against it) and
 	// throws instead of letting the client drop the frame while offline.
-	const sendSecretText = useCallback((chatId: string, body: string) => {
-		const client = clientRef.current;
-		if (!client?.isOpen()) throw new Error("Not connected");
-		const nonce = crypto.randomUUID();
-		client.sendMessage(BigInt(chatId), body, nonce);
-		return nonce;
-	}, []);
+	const sendSecretText = useCallback(
+		(chatId: string, body: string, replyToId?: string) => {
+			const client = clientRef.current;
+			if (!client?.isOpen()) throw new Error("Not connected");
+			const nonce = crypto.randomUUID();
+			client.sendMessage(
+				BigInt(chatId),
+				body,
+				nonce,
+				undefined,
+				replyToId ? BigInt(replyToId) : undefined,
+			);
+			return nonce;
+		},
+		[],
+	);
+
+	// A secret edit's new ciphertext; throws like sendSecretText so the
+	// composer keeps the edit open instead of silently dropping it.
+	const editSecretText = useCallback(
+		(chatId: string, messageId: string, body: string) => {
+			const client = clientRef.current;
+			if (!client?.isOpen()) throw new Error("Not connected");
+			client.editMessage(BigInt(chatId), BigInt(messageId), body);
+		},
+		[],
+	);
 
 	// Uploads the bytes over HTTP first (POST /chats/:id/media), then sends a
 	// SendMessage referencing the resulting media_id — the two-step dance the
@@ -2220,6 +2260,7 @@ export function useChatSession(
 		getLinkPreview,
 		sendMessage,
 		sendSecretText,
+		editSecretText,
 		sendMediaMessage,
 		forwardMessage,
 		editMessage,
