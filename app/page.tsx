@@ -1552,6 +1552,10 @@ export default function Home() {
 	// main chat area.
 	const [openSecretChatId, setOpenSecretChatId] = useState<string | null>(null);
 	const closeSecretChat = useCallback(() => setOpenSecretChatId(null), []);
+	// While the secret screen covers the main chat, every part of the main
+	// chat area is `inert`: no Tab/Shift+Tab into the normal (unencrypted)
+	// composer, no clicks, and screen readers don't read both chats.
+	const mainChatInert = openSecretChatId !== null;
 	// Secret Chat dialogs — each is mounted only while open.
 	const [secretPanelOpen, setSecretPanelOpen] = useState(false);
 	const [secretPasswordDialog, setSecretPasswordDialog] = useState<{
@@ -3708,7 +3712,7 @@ export default function Home() {
 				<section className="conversation-pane">
 					{active ? (
 						<>
-							<header className="chat-header">
+							<header className="chat-header" inert={mainChatInert}>
 								<button
 									type="button"
 									className="icon-button mobile-menu"
@@ -3948,7 +3952,7 @@ export default function Home() {
 							</header>
 
 							{chatSearchOpen ? (
-								<div className="chat-search-bar">
+								<div className="chat-search-bar" inert={mainChatInert}>
 									<label className="search-field chat-search-field">
 										<Search size={16} />
 										<input
@@ -4011,7 +4015,7 @@ export default function Home() {
 								</div>
 							) : (
 								activePinnedMessage && (
-									<div className="pinned-message-bar">
+									<div className="pinned-message-bar" inert={mainChatInert}>
 										<button
 											type="button"
 											className="pinned-message-jump"
@@ -4056,7 +4060,7 @@ export default function Home() {
 								active &&
 								voicePlayback.chatId === active.id &&
 								!voiceMessageVisible && (
-									<div className="chat-voice-banner">
+									<div className="chat-voice-banner" inert={mainChatInert}>
 										<button
 											type="button"
 											className="chat-voice-banner-jump"
@@ -4112,6 +4116,7 @@ export default function Home() {
 
 							<div
 								className="message-scroll"
+								inert={mainChatInert}
 								ref={messageScrollRef}
 								onScroll={handleMessageScroll}
 							>
@@ -4517,7 +4522,7 @@ export default function Home() {
 								)}
 							</div>
 
-							<div className="composer-wrap">
+							<div className="composer-wrap" inert={mainChatInert}>
 								{canPostInActiveChat ? (
 									<>
 										{mediaError && (
@@ -5006,7 +5011,9 @@ export default function Home() {
 							</div>
 						</>
 					) : (
-						<p className="empty-results">{t.noResults}</p>
+						<p className="empty-results" inert={mainChatInert}>
+							{t.noResults}
+						</p>
 					)}
 					{/* Covers the main chat area rather than unmounting it, so the
 					    normal chat keeps its scroll position and observers. */}
