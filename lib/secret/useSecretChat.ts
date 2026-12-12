@@ -36,11 +36,18 @@ import {
 import {
 	applyDelete,
 	applyEdit,
+	collapseMessage,
+	expandMessage,
+	HIDDEN_REPLY_KIND,
+	hideFromView,
+	isVisibilityKind,
 	removeMessage,
 	type SecretMessage,
 	type SecretReply,
 	sameMessage,
+	setHiddenFromPartner,
 	setPinnedFlag,
+	type VisibilityKind,
 } from "@/lib/secret/messageOps";
 
 export type { SecretMessage, SecretReply };
@@ -122,6 +129,10 @@ type ReplySource = {
 	authorId: string;
 	text: string;
 	deleted: boolean;
+	/** Hidden from us by its author: the server withheld `text`. */
+	hidden: boolean;
+	/** Collapsed by us ("Hide for me"), per the server. */
+	selfHidden: boolean;
 };
 
 const EMPTY_MESSAGES: SecretMessage[] = [];
@@ -284,6 +295,26 @@ class Vault {
 	 * flight when the hide landed must not bring them back.
 	 */
 	private readonly hiddenIds = new Set<string>();
+	/**
+	 * "Hide for me" state changed this session (true = collapsed), which
+	 * wins over what a fetch already in flight says.
+	 */
+	private readonly collapsed = new Map<string, boolean>();
+	/**
+	 * Ciphertext (never plaintext) and author of messages shown collapsed,
+	 * so Show can decrypt them without a refetch.
+	 */
+	private readonly collapsedBodies = new Map<
+		string,
+		{ authorId: string; body: string }
+	>();
+	/**
+	 * Partner messages hidden from us this session; a fetch in flight when
+	 * the event landed must not bring them back.
+	 */
+	private readonly partnerHidden = new Set<string>();
+	/** Our messages' hidden-from-partner state changed this session. */
+	private readonly hiddenFromPartnerIds = new Map<string, boolean>();
 	/** Sent, not yet echoed, by client_nonce (plaintext: memory only). */
 	private readonly outbox = new Map<string, Outgoing>();
 	/** Oldest server message id fetched per chat (paging cursor). */
@@ -359,6 +390,10 @@ class Vault {
 		this.chatKeysPending.clear();
 		this.plain.clear();
 		this.hiddenIds.clear();
+		this.collapsed.clear();
+		this.collapsedBodies.clear();
+		this.partnerHidden.clear();
+		this.hiddenFromPartnerIds.clear();
 		this.loaded.clear();
 		for (const out of this.outbox.values()) {
 			if (out.timer !== null) clearTimeout(out.timer);
@@ -584,6 +619,32 @@ class Vault {
 		userId: string,
 		epoch: number,
 	): Promise<SecretReply> {
+		const fromMe = src.authorId === userId;
+		if (src.hidden || this.partnerHidden.has(src.messageId)) {
+			// Withheld by the server. A quote of our own message (a reply
+			// broadcast to both sides is redacted for both): we may still
+			// know its text.
+			const memo = fromMe ? this.plain.get(src.messageId) : undefined;
+			return {
+				id: src.messageId,
+				authorId: src.authorId,
+				fromMe,
+				text: memo ? memo.text : null,
+				deleted: src.deleted,
+				hidden: memo ? undefined : true,
+			};
+		}
+		if (this.collapsed.get(src.messageId) ?? src.selfHidden) {
+			this.keepCollapsed(src.messageId, src.authorId, src.text);
+			return {
+				id: src.messageId,
+				authorId: src.authorId,
+				fromMe,
+				text: null,
+				deleted: src.deleted,
+				hidden: true,
+			};
+		}
 		const text = src.deleted
 			? null
 			: await this.decrypt(
@@ -615,10 +676,26 @@ class Vault {
 		epoch: number,
 		old: SecretMessage | undefined,
 	): Promise<SecretMessage> {
+		const selfHidden = this.collapsed.get(m.id) ?? m.selfHidden;
+		const fromMe = m.authorId === userId;
+		const hiddenFromPartner =
+			fromMe && (this.hiddenFromPartnerIds.get(m.id) ?? m.hiddenFromPartner);
+		const preview = m.replyPreview;
 		const [text, replyTo] = await Promise.all([
-			this.decrypt(key, chatId, m.id, m.authorId, m.text, epoch),
-			m.replyPreview
-				? this.decryptReply(key, chatId, m.replyPreview, userId, epoch)
+			selfHidden
+				? this.keepCollapsed(m.id, m.authorId, m.text)
+				: this.decrypt(key, chatId, m.id, m.authorId, m.text, epoch),
+			preview
+				? this.decryptReply(
+						key,
+						chatId,
+						{
+							...preview,
+							hidden: preview.hidden || preview.mediaKind === HIDDEN_REPLY_KIND,
+						},
+						userId,
+						epoch,
+					)
 				: undefined,
 		]);
 		const next: SecretMessage = {
@@ -632,8 +709,35 @@ class Vault {
 			editedAtMs: m.editedAtMs ?? undefined,
 			pinned: m.pinned || undefined,
 			personalPin: m.personal || undefined,
+			hiddenFromPartner: hiddenFromPartner || undefined,
+			selfHidden: selfHidden || undefined,
 		};
 		return old && sameMessage(old, next) ? old : next;
+	}
+
+	/**
+	 * A collapsed message isn't decrypted: keep its ciphertext for Show and
+	 * drop any decrypted text. Always null (the text shown).
+	 */
+	private keepCollapsed(id: string, authorId: string, body: string): null {
+		if (body) this.collapsedBodies.set(id, { authorId, body });
+		this.plain.delete(id);
+		return null;
+	}
+
+	/** Collapsed ("Hide for me") as shown now, or as set this session. */
+	private isCollapsed(chatId: string, id: string): boolean {
+		const set = this.collapsed.get(id);
+		if (set !== undefined) return set;
+		for (const list of [
+			this.messageMap.get(chatId),
+			this.pinnedMap.get(chatId),
+		]) {
+			for (const m of list ?? EMPTY_MESSAGES) {
+				if (m.id === id) return m.selfHidden === true;
+			}
+		}
+		return false;
 	}
 
 	/** The author of a message this chat shows (bubble, quote or pin). */
@@ -946,7 +1050,11 @@ class Vault {
 		}
 	}
 
-	loadMessages = async (chatId: string): Promise<void> => {
+	loadMessages = (chatId: string): Promise<void> =>
+		this.fetchLatest(chatId, true);
+
+	/** The newest page (+ pins); `markRead` also marks the chat read. */
+	private async fetchLatest(chatId: string, markRead: boolean): Promise<void> {
 		const token = this.live.token;
 		const userId = this.live.userId;
 		if (!token || !userId || !this.privateKey || this.deleted.has(chatId)) {
@@ -996,6 +1104,7 @@ class Vault {
 			),
 		);
 
+		if (!markRead) return;
 		const idx = this.chats.findIndex((c) => c.chatId === chatId);
 		if (idx !== -1 && this.chats[idx].unreadCount !== 0) {
 			const next = [...this.chats];
@@ -1003,7 +1112,7 @@ class Vault {
 			this.commitChats(next);
 		}
 		void markChatRead(token, chatId).catch(() => {});
-	};
+	}
 
 	/**
 	 * Loads the page before the oldest message fetched so far. Resolves
@@ -1146,11 +1255,110 @@ class Vault {
 		if (list) this.commitMessages(chatId, setPinnedFlag(list, messageId, true));
 	};
 
-	/** Drops messages hidden this session from a freshly fetched page. */
+	/**
+	 * Drops messages hidden this session (deleted for me, or hidden from
+	 * us by the partner) from a freshly fetched page.
+	 */
 	private notHidden(page: ApiMessage[]): ApiMessage[] {
-		return this.hiddenIds.size === 0
+		return this.hiddenIds.size === 0 && this.partnerHidden.size === 0
 			? page
-			: page.filter((m) => !this.hiddenIds.has(m.id));
+			: page.filter(
+					(m) => !this.hiddenIds.has(m.id) && !this.partnerHidden.has(m.id),
+				);
+	}
+
+	/** Hides our message from the partner (server-enforced). */
+	hideFromPartner = (chatId: string, messageId: string): Promise<void> =>
+		this.setPartnerVisibility(chatId, messageId, true);
+
+	/** Shows our message to the partner again. */
+	showToPartner = (chatId: string, messageId: string): Promise<void> =>
+		this.setPartnerVisibility(chatId, messageId, false);
+
+	private async setPartnerVisibility(
+		chatId: string,
+		messageId: string,
+		hidden: boolean,
+	): Promise<void> {
+		const token = this.requireToken();
+		const epoch = this.epoch;
+		await api.setHiddenFromPartner(token, chatId, messageId, hidden);
+		if (epoch !== this.epoch) return;
+		this.markHiddenFromPartner(chatId, messageId, hidden);
+	}
+
+	private markHiddenFromPartner(
+		chatId: string,
+		messageId: string,
+		hidden: boolean,
+	): void {
+		this.hiddenFromPartnerIds.set(messageId, hidden);
+		this.patchChat(chatId, (list) =>
+			setHiddenFromPartner(list, messageId, hidden),
+		);
+	}
+
+	/**
+	 * "Hide for me": collapses the message in this user's view (synced to
+	 * their other sessions) and forgets its decrypted text.
+	 */
+	hideForMe = async (chatId: string, messageId: string): Promise<void> => {
+		const token = this.requireToken();
+		const epoch = this.epoch;
+		await api.setHiddenForMe(token, chatId, messageId, true);
+		if (epoch !== this.epoch) return;
+		this.collapseLocal(chatId, messageId);
+	};
+
+	/** "Show": expands a collapsed message, decrypting it now. */
+	showForMe = async (chatId: string, messageId: string): Promise<void> => {
+		const token = this.requireToken();
+		const epoch = this.epoch;
+		await api.setHiddenForMe(token, chatId, messageId, false);
+		if (epoch !== this.epoch) return;
+		await this.expandLocal(chatId, messageId);
+	};
+
+	private collapseLocal(chatId: string, messageId: string): void {
+		this.collapsed.set(messageId, true);
+		const memo = this.plain.get(messageId);
+		const authorId = this.authorOf(chatId, messageId);
+		if (memo && authorId !== undefined) {
+			this.keepCollapsed(messageId, authorId, memo.body);
+		}
+		this.plain.delete(messageId);
+		this.patchChat(chatId, (list) => collapseMessage(list, messageId));
+	}
+
+	private async expandLocal(chatId: string, messageId: string): Promise<void> {
+		const wasCollapsed = this.isCollapsed(chatId, messageId);
+		this.collapsed.set(messageId, false);
+		if (!wasCollapsed) return;
+		const src = this.collapsedBodies.get(messageId);
+		if (!this.privateKey || !this.live.userId) return;
+		if (!src) {
+			// Nothing to decrypt locally: let the server send it again.
+			if (this.loaded.has(chatId)) {
+				await this.fetchLatest(chatId, false).catch(() => {});
+			}
+			return;
+		}
+		const epoch = this.epoch;
+		const key = await this.chatKey(chatId).catch(() => null);
+		const text = await this.decrypt(
+			key,
+			chatId,
+			messageId,
+			src.authorId,
+			src.body,
+			epoch,
+		);
+		// Locked meanwhile, or hidden again: stay collapsed.
+		if (epoch !== this.epoch || this.collapsed.get(messageId) !== false) {
+			return;
+		}
+		this.collapsedBodies.delete(messageId);
+		this.patchChat(chatId, (list) => expandMessage(list, messageId, text));
 	}
 
 	/**
@@ -1238,6 +1446,7 @@ class Vault {
 					fromMe: target.fromMe,
 					text: target.text,
 					deleted: false,
+					hidden: target.selfHidden || undefined,
 				},
 				sendState: "pending",
 			}),
@@ -1314,6 +1523,10 @@ class Vault {
 			this.dropChat(chatId);
 			return;
 		}
+		if (isVisibilityKind(m.kind)) {
+			this.onVisibility(chatId, m.kind, String(m.authorId), m.text);
+			return;
+		}
 		const live = this.live;
 		const userId = live.userId;
 		const authorId = String(m.authorId);
@@ -1376,6 +1589,11 @@ class Vault {
 									authorId: String(preview.authorId),
 									text: preview.text,
 									deleted: preview.deleted,
+									hidden: preview.mediaKind === HIDDEN_REPLY_KIND,
+									selfHidden: this.isCollapsed(
+										chatId,
+										String(preview.messageId),
+									),
 								},
 								userId,
 								epoch,
@@ -1404,6 +1622,54 @@ class Vault {
 			});
 	};
 
+	/**
+	 * A per-message visibility change (control event; `messageId` is the
+	 * event's text). `actorId` is who changed it: for hide/show-to-partner
+	 * that's the author.
+	 */
+	private onVisibility(
+		chatId: string,
+		kind: VisibilityKind,
+		actorId: string,
+		messageId: string,
+	): void {
+		if (!/^\d+$/.test(messageId)) return;
+		const mine = actorId === this.live.userId;
+		switch (kind) {
+			case "secret_msg_hidden":
+				if (mine) {
+					// Another of our sessions hid it: just the badge.
+					this.markHiddenFromPartner(chatId, messageId, true);
+				} else {
+					this.partnerHidden.add(messageId);
+					this.plain.delete(messageId);
+					this.collapsedBodies.delete(messageId);
+					this.patchChat(chatId, (list) => hideFromView(list, messageId));
+				}
+				// The list snippet / unread may have included it.
+				void this.refresh().catch(() => {});
+				return;
+			case "secret_msg_shown":
+				if (mine) {
+					this.markHiddenFromPartner(chatId, messageId, false);
+				} else {
+					this.partnerHidden.delete(messageId);
+					if (this.loaded.has(chatId) && this.privateKey) {
+						const active = chatId === (this.live.activeChatId ?? null);
+						void this.fetchLatest(chatId, active).catch(() => {});
+					}
+				}
+				void this.refresh().catch(() => {});
+				return;
+			case "secret_msg_self_hidden":
+				if (mine) this.collapseLocal(chatId, messageId);
+				return;
+			case "secret_msg_self_shown":
+				if (mine) void this.expandLocal(chatId, messageId);
+				return;
+		}
+	}
+
 	private onDeleted = (chatId: string, messageId: string): void => {
 		this.plain.delete(messageId);
 		// Drops the bubble and the pin; quotes of it turn into deleted quotes.
@@ -1425,6 +1691,16 @@ class Vault {
 		if (!this.privateKey || !userId || authorId === undefined) {
 			this.plain.delete(messageId);
 			// The list snippet may be this message's old ciphertext.
+			void this.refresh().catch(() => {});
+			return;
+		}
+		if (this.isCollapsed(chatId, messageId)) {
+			// Stays collapsed: keep the new ciphertext for Show, decrypt
+			// nothing now. Only the "edited" mark moves.
+			this.keepCollapsed(messageId, authorId, body);
+			this.patchChat(chatId, (list) =>
+				applyEdit(list, messageId, null, editedAtMs),
+			);
 			void this.refresh().catch(() => {});
 			return;
 		}
@@ -1480,6 +1756,12 @@ export function useSecretChat(opts: UseSecretChatOptions): {
 	unpin(chatId: string, messageId: string): Promise<void>;
 	/** "Delete for me": hide one message from this user's view only. */
 	hide(chatId: string, messageId: string): Promise<void>;
+	/** Author only: hide our message from the partner (reversible). */
+	hideFromPartner(chatId: string, messageId: string): Promise<void>;
+	showToPartner(chatId: string, messageId: string): Promise<void>;
+	/** Collapse any message in our own view, not decrypting it until Show. */
+	hideForMe(chatId: string, messageId: string): Promise<void>;
+	showForMe(chatId: string, messageId: string): Promise<void>;
 	retry(chatId: string, localId: string): Promise<void>;
 	discard(chatId: string, localId: string): void;
 	deleteChat(chatId: string): Promise<void>;
@@ -1537,6 +1819,10 @@ export function useSecretChat(opts: UseSecretChatOptions): {
 			pin: vault.pin,
 			unpin: vault.unpin,
 			hide: vault.hide,
+			hideFromPartner: vault.hideFromPartner,
+			showToPartner: vault.showToPartner,
+			hideForMe: vault.hideForMe,
+			showForMe: vault.showForMe,
 			retry: vault.retry,
 			discard: vault.discard,
 			deleteChat: vault.deleteChat,

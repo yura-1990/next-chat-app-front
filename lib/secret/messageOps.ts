@@ -7,9 +7,14 @@ export type SecretReply = {
 	id: string;
 	authorId: string;
 	fromMe: boolean;
-	/** null = "Unable to decrypt" (or deleted) */
+	/** null = "Unable to decrypt" (or deleted / hidden) */
 	text: string | null;
 	deleted: boolean;
+	/**
+	 * "Hidden message": hidden from us by its author, or collapsed by us
+	 * ("Hide for me"). Its ciphertext is not decrypted.
+	 */
+	hidden?: boolean;
 };
 
 export type SecretMessage = {
@@ -25,6 +30,13 @@ export type SecretMessage = {
 	pinned?: boolean;
 	/** In the pinned list: a pin only this user sees ("only you"). */
 	personalPin?: boolean;
+	/** Our own message, hidden from the partner by us. */
+	hiddenFromPartner?: boolean;
+	/**
+	 * Collapsed by us ("Hide for me"): text stays null and the ciphertext
+	 * is not decrypted until Show.
+	 */
+	selfHidden?: boolean;
 	/**
 	 * Local-only bubble for a message we sent (id `local:<client_nonce>`):
 	 * "pending" until the server echoes it back, "failed" if no echo came in
@@ -41,7 +53,8 @@ function sameReply(a?: SecretReply, b?: SecretReply): boolean {
 		a.authorId === b.authorId &&
 		a.fromMe === b.fromMe &&
 		a.text === b.text &&
-		a.deleted === b.deleted
+		a.deleted === b.deleted &&
+		(a.hidden ?? false) === (b.hidden ?? false)
 	);
 }
 
@@ -57,6 +70,8 @@ export function sameMessage(a: SecretMessage, b: SecretMessage): boolean {
 		a.editedAtMs === b.editedAtMs &&
 		(a.pinned ?? false) === (b.pinned ?? false) &&
 		(a.personalPin ?? false) === (b.personalPin ?? false) &&
+		(a.hiddenFromPartner ?? false) === (b.hiddenFromPartner ?? false) &&
+		(a.selfHidden ?? false) === (b.selfHidden ?? false) &&
 		a.sendState === b.sendState &&
 		sameReply(a.replyTo, b.replyTo)
 	);
@@ -75,7 +90,11 @@ function mapList(
 	return changed ? next : list;
 }
 
-/** New text for message `id`, and for every quote of it. */
+/**
+ * New text for message `id`, and for every quote of it. A collapsed
+ * message, or a hidden quote, keeps showing as hidden: only the "edited"
+ * mark moves.
+ */
 export function applyEdit(
 	list: SecretMessage[],
 	id: string,
@@ -84,10 +103,14 @@ export function applyEdit(
 ): SecretMessage[] {
 	return mapList(list, (m) => {
 		let out = m;
-		if (m.id === id && (m.text !== text || m.editedAtMs !== editedAtMs)) {
-			out = { ...out, text, editedAtMs };
+		if (m.id === id) {
+			if (m.selfHidden) {
+				if (m.editedAtMs !== editedAtMs) out = { ...out, editedAtMs };
+			} else if (m.text !== text || m.editedAtMs !== editedAtMs) {
+				out = { ...out, text, editedAtMs };
+			}
 		}
-		if (m.replyTo?.id === id && m.replyTo.text !== text) {
+		if (m.replyTo?.id === id && !m.replyTo.hidden && m.replyTo.text !== text) {
 			out = { ...out, replyTo: { ...m.replyTo, text } };
 		}
 		return out;
@@ -130,3 +153,98 @@ export function setPinnedFlag(
 		m.id === id && (m.pinned ?? false) !== pinned ? { ...m, pinned } : m,
 	);
 }
+
+/** Our message `id` is (`true`) or isn't hidden from the partner. */
+export function setHiddenFromPartner(
+	list: SecretMessage[],
+	id: string,
+	hidden: boolean,
+): SecretMessage[] {
+	return mapList(list, (m) =>
+		m.id === id && (m.hiddenFromPartner ?? false) !== hidden
+			? { ...m, hiddenFromPartner: hidden || undefined }
+			: m,
+	);
+}
+
+/** Quotes of message `id` become "Hidden message" (no text). */
+function hideQuotes(list: SecretMessage[], id: string): SecretMessage[] {
+	return mapList(list, (m) =>
+		m.replyTo?.id === id && !(m.replyTo.hidden && m.replyTo.text === null)
+			? { ...m, replyTo: { ...m.replyTo, text: null, hidden: true } }
+			: m,
+	);
+}
+
+/**
+ * "Hide for me": message `id` collapses (its text dropped) and quotes of
+ * it show "Hidden message".
+ */
+export function collapseMessage(
+	list: SecretMessage[],
+	id: string,
+): SecretMessage[] {
+	const collapsed = mapList(list, (m) =>
+		m.id === id && !(m.selfHidden && m.text === null)
+			? { ...m, text: null, selfHidden: true }
+			: m,
+	);
+	return hideQuotes(collapsed, id);
+}
+
+/** "Show": message `id` and quotes of it get `text` back. */
+export function expandMessage(
+	list: SecretMessage[],
+	id: string,
+	text: string | null,
+): SecretMessage[] {
+	return mapList(list, (m) => {
+		let out = m;
+		if (m.id === id && (m.selfHidden || m.text !== text)) {
+			out = { ...out, text, selfHidden: undefined };
+		}
+		if (m.replyTo?.id === id && (m.replyTo.hidden || m.replyTo.text !== text)) {
+			out = { ...out, replyTo: { ...m.replyTo, text, hidden: undefined } };
+		}
+		return out;
+	});
+}
+
+/**
+ * The partner hid message `id` from us: it leaves our view, and quotes of
+ * it show "Hidden message" (unlike a delete, it may come back).
+ */
+export function hideFromView(
+	list: SecretMessage[],
+	id: string,
+): SecretMessage[] {
+	return hideQuotes(removeMessage(list, id), id);
+}
+
+/**
+ * `MessageCreated.kind` values of the server's per-message visibility
+ * control events (`id` 0, the message id in `text`). Never real messages.
+ */
+export const VISIBILITY_KINDS = [
+	"secret_msg_hidden",
+	"secret_msg_shown",
+	"secret_msg_self_hidden",
+	"secret_msg_self_shown",
+] as const;
+
+export type VisibilityKind = (typeof VISIBILITY_KINDS)[number];
+
+export function isVisibilityKind(kind: string): kind is VisibilityKind {
+	return (VISIBILITY_KINDS as readonly string[]).includes(kind);
+}
+
+/** Secret-chat control events: routed to the vault, never shown. */
+export function isSecretControlKind(kind: string): boolean {
+	return kind === "secret_chat_deleted" || isVisibilityKind(kind);
+}
+
+/**
+ * The reply-preview `media_kind` the server puts on a quote whose message
+ * is hidden from the viewer (its text is then empty).
+ */
+export const HIDDEN_REPLY_KIND = "hidden";

@@ -56,6 +56,10 @@ type RawReplyPreview = {
 	text: string;
 	media_kind: string | null;
 	deleted: boolean;
+	/** Secret chats: hidden from the caller by its author (text is ""). */
+	hidden?: boolean;
+	/** Secret chats: the caller collapsed it ("Hide for me"). */
+	self_hidden?: boolean;
 };
 
 type RawForwardedFrom = {
@@ -80,6 +84,10 @@ type RawMessage = {
 	pinned: boolean;
 	/** Only in the pinned list: a pin only the caller sees. */
 	personal?: boolean;
+	/** Secret chats, author only: hidden from the partner. */
+	hidden_from_partner?: boolean;
+	/** Secret chats: the caller collapsed it ("Hide for me"). */
+	self_hidden?: boolean;
 };
 
 export type ChatSummary = {
@@ -131,6 +139,10 @@ export type ApiReplyPreview = {
 	text: string;
 	mediaKind: string | null;
 	deleted: boolean;
+	/** Secret chats: hidden from the caller by its author (text is ""). */
+	hidden: boolean;
+	/** Secret chats: the caller collapsed the quoted message. */
+	selfHidden: boolean;
 };
 
 export type ApiForwardedFrom = {
@@ -155,6 +167,10 @@ export type ApiMessage = {
 	pinned: boolean;
 	/** Pinned list only: a personal pin (visible to the caller alone). */
 	personal: boolean;
+	/** Secret chats, author only: hidden from the partner. */
+	hiddenFromPartner: boolean;
+	/** Secret chats: the caller collapsed it ("Hide for me"). */
+	selfHidden: boolean;
 };
 
 function mediaFromRaw(media: RawMedia | null): ApiMedia | null {
@@ -187,6 +203,8 @@ function messageFromRaw(m: RawMessage): ApiMessage {
 					text: m.reply_preview.text,
 					mediaKind: m.reply_preview.media_kind,
 					deleted: m.reply_preview.deleted,
+					hidden: m.reply_preview.hidden ?? false,
+					selfHidden: m.reply_preview.self_hidden ?? false,
 				}
 			: null,
 		forwardedFrom: m.forwarded_from
@@ -200,6 +218,8 @@ function messageFromRaw(m: RawMessage): ApiMessage {
 		isSystem: m.kind === "system",
 		pinned: m.pinned,
 		personal: m.personal ?? false,
+		hiddenFromPartner: m.hidden_from_partner ?? false,
+		selfHidden: m.self_hidden ?? false,
 	};
 }
 

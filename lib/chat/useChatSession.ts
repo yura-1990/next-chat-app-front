@@ -28,6 +28,7 @@ import {
 } from "@/lib/chat/sound";
 import { stripFormatting } from "@/lib/chat/textFormat";
 import { type MessageCreated, Op } from "@/lib/proto/chat";
+import { isSecretControlKind } from "@/lib/secret/messageOps";
 import type { SecretRouter } from "@/lib/secret/useSecretChat";
 import { GatewayClient } from "@/lib/ws/client";
 
@@ -821,7 +822,7 @@ export function useChatSession(
 					const m = envelope.payload.messageCreated;
 					const chatId = String(m.chatId);
 					const secretRouter = secretRouterRef?.current ?? null;
-					if (secretRouter && m.kind === "secret_chat_deleted") {
+					if (secretRouter && isSecretControlKind(m.kind)) {
 						secretRouter.onMessage(m);
 						return;
 					}

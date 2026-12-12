@@ -2,9 +2,15 @@ import { describe, expect, test } from "bun:test";
 import {
 	applyDelete,
 	applyEdit,
+	collapseMessage,
+	expandMessage,
+	hideFromView,
+	isSecretControlKind,
+	isVisibilityKind,
 	removeMessage,
 	type SecretMessage,
 	sameMessage,
+	setHiddenFromPartner,
 	setPinnedFlag,
 } from "@/lib/secret/messageOps";
 
@@ -99,5 +105,98 @@ describe("setPinnedFlag", () => {
 		expect(next[1].pinned).toBe(true);
 		expect(next[0]).toBe(list[0]);
 		expect(setPinnedFlag(next, "2", true)).toBe(next);
+	});
+});
+
+describe("setHiddenFromPartner", () => {
+	test("flags only the target row; unchanged state keeps the array", () => {
+		const list = [msg("1"), msg("2")];
+		const next = setHiddenFromPartner(list, "2", true);
+		expect(next[1].hiddenFromPartner).toBe(true);
+		expect(next[0]).toBe(list[0]);
+		expect(setHiddenFromPartner(next, "2", true)).toBe(next);
+		const shown = setHiddenFromPartner(next, "2", false);
+		expect(shown[1].hiddenFromPartner).toBe(undefined);
+		expect(sameMessage(shown[1], list[1])).toBe(true);
+	});
+
+	test("is part of what a bubble renders", () => {
+		expect(sameMessage(msg("1"), msg("1", { hiddenFromPartner: true }))).toBe(
+			false,
+		);
+	});
+});
+
+describe("collapseMessage / expandMessage", () => {
+	test("collapse drops the text and hides quotes of it", () => {
+		const list = [msg("1"), msg("2", { replyTo: quoteOf("1") }), msg("3")];
+		const next = collapseMessage(list, "1");
+		expect(next[0].text).toBe(null);
+		expect(next[0].selfHidden).toBe(true);
+		expect(next[1].replyTo?.text).toBe(null);
+		expect(next[1].replyTo?.hidden).toBe(true);
+		expect(next[2]).toBe(list[2]);
+		expect(collapseMessage(next, "1")).toBe(next);
+	});
+
+	test("expand restores the text on the row and its quotes", () => {
+		const list = collapseMessage(
+			[msg("1"), msg("2", { replyTo: quoteOf("1") })],
+			"1",
+		);
+		const next = expandMessage(list, "1", "back");
+		expect(next[0].text).toBe("back");
+		expect(next[0].selfHidden).toBe(undefined);
+		expect(next[1].replyTo?.text).toBe("back");
+		expect(next[1].replyTo?.hidden).toBe(undefined);
+		expect(expandMessage(next, "1", "back")).toBe(next);
+	});
+
+	test("an edit to a collapsed message doesn't reveal it", () => {
+		const list = collapseMessage(
+			[msg("1"), msg("2", { replyTo: quoteOf("1") })],
+			"1",
+		);
+		const next = applyEdit(list, "1", "secret", 42);
+		expect(next[0].text).toBe(null);
+		expect(next[0].selfHidden).toBe(true);
+		expect(next[0].editedAtMs).toBe(42);
+		expect(next[1].replyTo?.text).toBe(null);
+		expect(next[1]).toBe(list[1]);
+	});
+});
+
+describe("hideFromView", () => {
+	test("removes the message; quotes of it become hidden, not deleted", () => {
+		const list = [msg("1"), msg("2", { replyTo: quoteOf("1") })];
+		const next = hideFromView(list, "1");
+		expect(next.length).toBe(1);
+		expect(next[0].replyTo?.hidden).toBe(true);
+		expect(next[0].replyTo?.text).toBe(null);
+		expect(next[0].replyTo?.deleted).toBe(false);
+	});
+
+	test("returns the same array when nothing shows the message", () => {
+		const list = [msg("1")];
+		expect(hideFromView(list, "9")).toBe(list);
+	});
+});
+
+describe("control kinds", () => {
+	test("visibility kinds are recognised; real kinds are not", () => {
+		for (const kind of [
+			"secret_msg_hidden",
+			"secret_msg_shown",
+			"secret_msg_self_hidden",
+			"secret_msg_self_shown",
+		]) {
+			expect(isVisibilityKind(kind)).toBe(true);
+			expect(isSecretControlKind(kind)).toBe(true);
+		}
+		expect(isSecretControlKind("secret_chat_deleted")).toBe(true);
+		expect(isVisibilityKind("secret_chat_deleted")).toBe(false);
+		for (const kind of ["text", "system", ""]) {
+			expect(isSecretControlKind(kind)).toBe(false);
+		}
 	});
 });

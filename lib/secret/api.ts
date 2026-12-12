@@ -215,3 +215,41 @@ export async function deleteSecretChat(
 		token,
 	});
 }
+
+function visibilityPath(chatId: string, messageId: string, what: string) {
+	return `/secret/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(messageId)}/${what}`;
+}
+
+/**
+ * `PUT` / `DELETE .../hidden-from-partner` — the author hides their own
+ * message from the partner, or shows it again. Idempotent. Throws
+ * `SecretApiError` 403 (not the author / not a member), 404, 400.
+ */
+export async function setHiddenFromPartner(
+	token: string,
+	chatId: string,
+	messageId: string,
+	hidden: boolean,
+): Promise<void> {
+	await request(visibilityPath(chatId, messageId, "hidden-from-partner"), {
+		method: hidden ? "PUT" : "DELETE",
+		token,
+	});
+}
+
+/**
+ * `PUT` / `DELETE .../hidden-for-me` — collapses a message in the caller's
+ * own view ("Hide for me"), or expands it again. Idempotent; synced to the
+ * caller's other sessions. Throws `SecretApiError` 403, 404, 400.
+ */
+export async function setHiddenForMe(
+	token: string,
+	chatId: string,
+	messageId: string,
+	hidden: boolean,
+): Promise<void> {
+	await request(visibilityPath(chatId, messageId, "hidden-for-me"), {
+		method: hidden ? "PUT" : "DELETE",
+		token,
+	});
+}

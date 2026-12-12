@@ -5,6 +5,8 @@ import {
 	CheckCheck,
 	Clock,
 	CornerUpLeft,
+	Eye,
+	EyeOff,
 	Lock,
 	MoreHorizontal,
 	Pencil,
@@ -27,6 +29,7 @@ import {
 	useState,
 } from "react";
 import { DeleteMessageDialog } from "@/components/DeleteMessageDialog";
+import { HideFromPartnerDialog } from "@/components/HideFromPartnerDialog";
 import { PinMessageDialog } from "@/components/PinMessageDialog";
 import { avatarForUsername, colorForUsername } from "@/lib/chat/presentation";
 import type {
@@ -52,6 +55,12 @@ type Props = {
 	unpin: (chatId: string, messageId: string) => Promise<void>;
 	/** "Delete for me": hide one message from this user's view only. */
 	hide: (chatId: string, messageId: string) => Promise<void>;
+	/** Author only: hide our message from the partner, or show it again. */
+	hideFromPartner: (chatId: string, messageId: string) => Promise<void>;
+	showToPartner: (chatId: string, messageId: string) => Promise<void>;
+	/** Collapse any message in our own view, or expand it again. */
+	hideForMe: (chatId: string, messageId: string) => Promise<void>;
+	showForMe: (chatId: string, messageId: string) => Promise<void>;
 	retry: (chatId: string, localId: string) => Promise<void>;
 	discard: (chatId: string, localId: string) => void;
 	/** The session's per-message delete (for everyone). */
@@ -69,9 +78,20 @@ const STICK_TO_BOTTOM_PX = 120;
  * so a secret message can never trigger a fetch (no link previews).
  */
 /** A quote's line: plain text, never parsed (no links, no previews). */
-function quoteText(q: { text: string | null; deleted: boolean }): string {
+function quoteText(q: {
+	text: string | null;
+	deleted: boolean;
+	hidden?: boolean;
+}): string {
 	if (q.deleted) return "Message deleted";
+	if (q.hidden) return "Hidden message";
 	return q.text ?? "Unable to decrypt";
+}
+
+/** One line for the pinned bar / reply bar. */
+function previewText(m: SecretMessage): string {
+	if (m.selfHidden) return "Hidden message";
+	return m.text === null ? "Unable to decrypt" : m.text.split("\n")[0];
 }
 
 type RowActions = {
@@ -80,6 +100,10 @@ type RowActions = {
 	onPin: (message: SecretMessage, isPinned: boolean) => void;
 	onEdit: (message: SecretMessage) => void;
 	onDelete: (message: SecretMessage) => void;
+	/** Own message: hide from / show to the partner. */
+	onPartnerVisibility: (message: SecretMessage) => void;
+	onHideForMe: (message: SecretMessage) => void;
+	onShowForMe: (message: SecretMessage) => void;
 	onJump: (id: string) => void;
 	onRetry: (localId: string) => void;
 	onDiscard: (localId: string) => void;
@@ -89,14 +113,34 @@ const SecretMessageRow = memo(function SecretMessageRow({
 	message,
 	menuOpen,
 	isPinned,
+	partnerName,
 	actions: a,
 }: {
 	message: SecretMessage;
 	menuOpen: boolean;
 	isPinned: boolean;
+	partnerName: string;
 	actions: RowActions;
 }) {
 	const { sendState, replyTo } = message;
+	if (message.selfHidden) {
+		// Collapsed ("Hide for me"): no text, nothing decrypted until Show.
+		return (
+			<div
+				data-secret-id={message.id}
+				className={`message-row secret-message-row ${message.fromMe ? "message-row-mine" : ""}`}
+			>
+				<div className="secret-collapsed-row">
+					<EyeOff size={12} aria-hidden="true" />
+					<span>Hidden message</span>
+					<span aria-hidden="true">·</span>
+					<button type="button" onClick={() => a.onShowForMe(message)}>
+						Show
+					</button>
+				</div>
+			</div>
+		);
+	}
 	// Same "..." button + menu card as the main chat's message actions, on
 	// every server-confirmed bubble. Edit is author-only (the server
 	// enforces it) and an undecryptable bubble can't be edited; Delete is
@@ -135,6 +179,25 @@ const SecretMessageRow = memo(function SecretMessageRow({
 								Edit
 							</button>
 						)}
+						{message.fromMe && (
+							<button
+								type="button"
+								onClick={() => a.onPartnerVisibility(message)}
+							>
+								{message.hiddenFromPartner ? (
+									<Eye size={14} />
+								) : (
+									<EyeOff size={14} />
+								)}
+								{message.hiddenFromPartner
+									? `Show to ${partnerName}`
+									: `Hide from ${partnerName}`}
+							</button>
+						)}
+						<button type="button" onClick={() => a.onHideForMe(message)}>
+							<EyeOff size={14} />
+							Hide for me
+						</button>
 						{/* Every secret chat is 1:1: either side may delete any message. */}
 						<button
 							type="button"
@@ -174,6 +237,15 @@ const SecretMessageRow = memo(function SecretMessageRow({
 					<p>{message.text}</p>
 				)}
 				<span className="message-meta">
+					{message.hiddenFromPartner && (
+						<span
+							className="secret-hidden-badge"
+							title={`${partnerName} can't see this message`}
+						>
+							<EyeOff size={11} aria-hidden="true" />
+							Hidden from {partnerName}
+						</span>
+					)}
 					{message.editedAtMs !== undefined && (
 						<span className="edited-tag">edited</span>
 					)}
@@ -215,6 +287,10 @@ export function SecretChatScreen({
 	pin,
 	unpin,
 	hide,
+	hideFromPartner,
+	showToPartner,
+	hideForMe,
+	showForMe,
 	retry,
 	discard,
 	deleteMessage,
@@ -238,6 +314,8 @@ export function SecretChatScreen({
 	const [replyTo, setReplyTo] = useState<SecretMessage | null>(null);
 	const [editing, setEditing] = useState<SecretMessage | null>(null);
 	const [pinning, setPinning] = useState<SecretMessage | null>(null);
+	const [hidingFromPartner, setHidingFromPartner] =
+		useState<SecretMessage | null>(null);
 	const [pinnedIndex, setPinnedIndex] = useState(0);
 	// The newest page is in (older paging starts only after that).
 	const [ready, setReady] = useState(false);
@@ -385,13 +463,19 @@ export function SecretChatScreen({
 	useEffect(() => {
 		if (!editing) return;
 		// Locked, or the message went away (deleted): leave edit mode.
-		if (!unlocked || !messages.some((m) => m.id === editing.id)) {
+		if (
+			!unlocked ||
+			!messages.some((m) => m.id === editing.id && !m.selfHidden)
+		) {
 			setEditing(null);
 			setDraft("");
 		}
 	}, [unlocked, editing, messages]);
 	useEffect(() => {
-		if (replyTo && !messages.some((m) => m.id === replyTo.id)) {
+		if (
+			replyTo &&
+			!messages.some((m) => m.id === replyTo.id && !m.selfHidden)
+		) {
 			setReplyTo(null);
 		}
 	}, [replyTo, messages]);
@@ -459,6 +543,27 @@ export function SecretChatScreen({
 				setMessageMenuId(null);
 				setDeletingMessage(message);
 			},
+			onPartnerVisibility: (message) => {
+				setMessageMenuId(null);
+				if (message.hiddenFromPartner) {
+					showToPartner(chatId, message.id).catch(() =>
+						setError("Couldn't show the message — try again."),
+					);
+				} else {
+					setHidingFromPartner(message);
+				}
+			},
+			onHideForMe: (message) => {
+				setMessageMenuId(null);
+				hideForMe(chatId, message.id).catch(() =>
+					setError("Couldn't hide the message — try again."),
+				);
+			},
+			onShowForMe: (message) => {
+				showForMe(chatId, message.id).catch(() =>
+					setError("Couldn't show the message — try again."),
+				);
+			},
 			onJump: scrollToMessage,
 			onRetry: (localId) => {
 				setError(null);
@@ -468,9 +573,29 @@ export function SecretChatScreen({
 			},
 			onDiscard: (localId) => discard(chatId, localId),
 		}),
-		[chatId, retry, discard, unpin, scrollToMessage],
+		[
+			chatId,
+			retry,
+			discard,
+			unpin,
+			showToPartner,
+			hideForMe,
+			showForMe,
+			scrollToMessage,
+		],
 	);
 	const cancelPinning = useCallback(() => setPinning(null), []);
+	const cancelHidingFromPartner = useCallback(
+		() => setHidingFromPartner(null),
+		[],
+	);
+	function confirmHideFromPartner() {
+		if (!hidingFromPartner) return;
+		hideFromPartner(chatId, hidingFromPartner.id).catch(() =>
+			setError("Couldn't hide the message — try again."),
+		);
+		setHidingFromPartner(null);
+	}
 	function confirmPin(forBoth: boolean) {
 		if (!pinning) return;
 		pin(chatId, pinning.id, forBoth).catch(() =>
@@ -639,7 +764,9 @@ export function SecretChatScreen({
 								)}
 							</strong>
 							<span className="pinned-message-text">
-								{activePinned.text ?? "Unable to decrypt"}
+								{activePinned.selfHidden
+									? "Hidden message"
+									: (activePinned.text ?? "Unable to decrypt")}
 							</span>
 						</span>
 						{pinned.length > 1 && (
@@ -714,6 +841,7 @@ export function SecretChatScreen({
 								message={message}
 								menuOpen={messageMenuId === message.id}
 								isPinned={message.pinned === true || pinnedIds.has(message.id)}
+								partnerName={name}
 								actions={rowActions}
 							/>
 						))}
@@ -747,9 +875,7 @@ export function SecretChatScreen({
 								{replyTo.fromMe ? "You" : name}
 							</span>
 							<span className="reply-compose-snippet">
-								{replyTo.text === null
-									? "Unable to decrypt"
-									: replyTo.text.split("\n")[0]}
+								{previewText(replyTo)}
 							</span>
 						</div>
 						<button
@@ -809,6 +935,16 @@ export function SecretChatScreen({
 					partnerName={name}
 					onCancel={cancelPinning}
 					onConfirm={confirmPin}
+					overlayClassName="secret-overlay"
+					cardClassName="secret-dialog"
+				/>
+			)}
+
+			{hidingFromPartner && (
+				<HideFromPartnerDialog
+					partnerName={name}
+					onCancel={cancelHidingFromPartner}
+					onConfirm={confirmHideFromPartner}
 					overlayClassName="secret-overlay"
 					cardClassName="secret-dialog"
 				/>

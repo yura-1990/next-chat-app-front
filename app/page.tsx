@@ -5101,6 +5101,10 @@ export default function Home() {
 							pin={secret.pin}
 							unpin={secret.unpin}
 							hide={secret.hide}
+							hideFromPartner={secret.hideFromPartner}
+							showToPartner={secret.showToPartner}
+							hideForMe={secret.hideForMe}
+							showForMe={secret.showForMe}
 							retry={secret.retry}
 							discard={secret.discard}
 							deleteMessage={session.deleteMessage}
