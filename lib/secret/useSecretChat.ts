@@ -621,10 +621,12 @@ class Vault {
 	): Promise<SecretReply> {
 		const fromMe = src.authorId === userId;
 		if (src.hidden || this.partnerHidden.has(src.messageId)) {
-			// Withheld by the server. A quote of our own message (a reply
-			// broadcast to both sides is redacted for both): we may still
-			// know its text.
-			const memo = fromMe ? this.plain.get(src.messageId) : undefined;
+			// Withheld by the server. A reply broadcast to both sides is
+			// redacted for both, so if we're the one who withheld it we may
+			// still hold its text (the other side's memo was dropped).
+			const memo = this.partnerHidden.has(src.messageId)
+				? undefined
+				: this.plain.get(src.messageId);
 			return {
 				id: src.messageId,
 				authorId: src.authorId,
@@ -677,9 +679,9 @@ class Vault {
 		old: SecretMessage | undefined,
 	): Promise<SecretMessage> {
 		const selfHidden = this.collapsed.get(m.id) ?? m.selfHidden;
-		const fromMe = m.authorId === userId;
+		// Ours to show again if we withheld it, whoever wrote it.
 		const hiddenFromPartner =
-			fromMe && (this.hiddenFromPartnerIds.get(m.id) ?? m.hiddenFromPartner);
+			this.hiddenFromPartnerIds.get(m.id) ?? m.hiddenFromPartner;
 		const preview = m.replyPreview;
 		const [text, replyTo] = await Promise.all([
 			selfHidden
@@ -1267,25 +1269,49 @@ class Vault {
 				);
 	}
 
-	/** Hides our message from the partner (server-enforced). */
-	hideFromPartner = (chatId: string, messageId: string): Promise<void> =>
-		this.setPartnerVisibility(chatId, messageId, true);
-
-	/** Shows our message to the partner again. */
-	showToPartner = (chatId: string, messageId: string): Promise<void> =>
-		this.setPartnerVisibility(chatId, messageId, false);
-
-	private async setPartnerVisibility(
+	/**
+	 * "Hide": collapses any message in this user's view (synced to their
+	 * other sessions; its decrypted text is forgotten). `forBoth` also
+	 * withholds it from the partner (server-enforced: they get nothing).
+	 * Rejects if a call fails; what already succeeded stays applied.
+	 */
+	hideMessage = async (
 		chatId: string,
 		messageId: string,
-		hidden: boolean,
-	): Promise<void> {
+		forBoth: boolean,
+	): Promise<void> => {
 		const token = this.requireToken();
 		const epoch = this.epoch;
-		await api.setHiddenFromPartner(token, chatId, messageId, hidden);
+		if (forBoth) {
+			await api.setHiddenFromPartner(token, chatId, messageId, true);
+			if (epoch !== this.epoch) return;
+			this.markHiddenFromPartner(chatId, messageId, true);
+		}
+		await api.setHiddenForMe(token, chatId, messageId, true);
 		if (epoch !== this.epoch) return;
-		this.markHiddenFromPartner(chatId, messageId, hidden);
-	}
+		this.collapseLocal(chatId, messageId);
+	};
+
+	/**
+	 * "Show": expands a collapsed message, decrypting it now. `forBoth`
+	 * also shows it to the partner again, if we had withheld it.
+	 */
+	showMessage = async (
+		chatId: string,
+		messageId: string,
+		forBoth: boolean,
+	): Promise<void> => {
+		const token = this.requireToken();
+		const epoch = this.epoch;
+		if (forBoth) {
+			await api.setHiddenFromPartner(token, chatId, messageId, false);
+			if (epoch !== this.epoch) return;
+			this.markHiddenFromPartner(chatId, messageId, false);
+		}
+		await api.setHiddenForMe(token, chatId, messageId, false);
+		if (epoch !== this.epoch) return;
+		await this.expandLocal(chatId, messageId);
+	};
 
 	private markHiddenFromPartner(
 		chatId: string,
@@ -1297,27 +1323,6 @@ class Vault {
 			setHiddenFromPartner(list, messageId, hidden),
 		);
 	}
-
-	/**
-	 * "Hide for me": collapses the message in this user's view (synced to
-	 * their other sessions) and forgets its decrypted text.
-	 */
-	hideForMe = async (chatId: string, messageId: string): Promise<void> => {
-		const token = this.requireToken();
-		const epoch = this.epoch;
-		await api.setHiddenForMe(token, chatId, messageId, true);
-		if (epoch !== this.epoch) return;
-		this.collapseLocal(chatId, messageId);
-	};
-
-	/** "Show": expands a collapsed message, decrypting it now. */
-	showForMe = async (chatId: string, messageId: string): Promise<void> => {
-		const token = this.requireToken();
-		const epoch = this.epoch;
-		await api.setHiddenForMe(token, chatId, messageId, false);
-		if (epoch !== this.epoch) return;
-		await this.expandLocal(chatId, messageId);
-	};
 
 	private collapseLocal(chatId: string, messageId: string): void {
 		this.collapsed.set(messageId, true);
@@ -1756,12 +1761,21 @@ export function useSecretChat(opts: UseSecretChatOptions): {
 	unpin(chatId: string, messageId: string): Promise<void>;
 	/** "Delete for me": hide one message from this user's view only. */
 	hide(chatId: string, messageId: string): Promise<void>;
-	/** Author only: hide our message from the partner (reversible). */
-	hideFromPartner(chatId: string, messageId: string): Promise<void>;
-	showToPartner(chatId: string, messageId: string): Promise<void>;
-	/** Collapse any message in our own view, not decrypting it until Show. */
-	hideForMe(chatId: string, messageId: string): Promise<void>;
-	showForMe(chatId: string, messageId: string): Promise<void>;
+	/**
+	 * Collapse any message in our own view (not decrypted until shown);
+	 * `forBoth` also withholds it from the partner.
+	 */
+	hideMessage(
+		chatId: string,
+		messageId: string,
+		forBoth: boolean,
+	): Promise<void>;
+	/** Expand it again; `forBoth` also shows it to the partner. */
+	showMessage(
+		chatId: string,
+		messageId: string,
+		forBoth: boolean,
+	): Promise<void>;
 	retry(chatId: string, localId: string): Promise<void>;
 	discard(chatId: string, localId: string): void;
 	deleteChat(chatId: string): Promise<void>;
@@ -1819,10 +1833,8 @@ export function useSecretChat(opts: UseSecretChatOptions): {
 			pin: vault.pin,
 			unpin: vault.unpin,
 			hide: vault.hide,
-			hideFromPartner: vault.hideFromPartner,
-			showToPartner: vault.showToPartner,
-			hideForMe: vault.hideForMe,
-			showForMe: vault.showForMe,
+			hideMessage: vault.hideMessage,
+			showMessage: vault.showMessage,
 			retry: vault.retry,
 			discard: vault.discard,
 			deleteChat: vault.deleteChat,

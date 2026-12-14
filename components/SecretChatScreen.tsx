@@ -5,7 +5,6 @@ import {
 	CheckCheck,
 	Clock,
 	CornerUpLeft,
-	Eye,
 	EyeOff,
 	Lock,
 	MoreHorizontal,
@@ -29,7 +28,7 @@ import {
 	useState,
 } from "react";
 import { DeleteMessageDialog } from "@/components/DeleteMessageDialog";
-import { HideFromPartnerDialog } from "@/components/HideFromPartnerDialog";
+import { HideMessageDialog } from "@/components/HideMessageDialog";
 import { PinMessageDialog } from "@/components/PinMessageDialog";
 import { avatarForUsername, colorForUsername } from "@/lib/chat/presentation";
 import type {
@@ -55,12 +54,18 @@ type Props = {
 	unpin: (chatId: string, messageId: string) => Promise<void>;
 	/** "Delete for me": hide one message from this user's view only. */
 	hide: (chatId: string, messageId: string) => Promise<void>;
-	/** Author only: hide our message from the partner, or show it again. */
-	hideFromPartner: (chatId: string, messageId: string) => Promise<void>;
-	showToPartner: (chatId: string, messageId: string) => Promise<void>;
-	/** Collapse any message in our own view, or expand it again. */
-	hideForMe: (chatId: string, messageId: string) => Promise<void>;
-	showForMe: (chatId: string, messageId: string) => Promise<void>;
+	/** Collapse a message for us; `forBoth` also withholds it from the partner. */
+	hideMessage: (
+		chatId: string,
+		messageId: string,
+		forBoth: boolean,
+	) => Promise<void>;
+	/** Expand it again; `forBoth` also shows it to the partner. */
+	showMessage: (
+		chatId: string,
+		messageId: string,
+		forBoth: boolean,
+	) => Promise<void>;
 	retry: (chatId: string, localId: string) => Promise<void>;
 	discard: (chatId: string, localId: string) => void;
 	/** The session's per-message delete (for everyone). */
@@ -100,10 +105,9 @@ type RowActions = {
 	onPin: (message: SecretMessage, isPinned: boolean) => void;
 	onEdit: (message: SecretMessage) => void;
 	onDelete: (message: SecretMessage) => void;
-	/** Own message: hide from / show to the partner. */
-	onPartnerVisibility: (message: SecretMessage) => void;
-	onHideForMe: (message: SecretMessage) => void;
-	onShowForMe: (message: SecretMessage) => void;
+	onHide: (message: SecretMessage) => void;
+	/** Click on a collapsed row. */
+	onShow: (message: SecretMessage) => void;
 	onJump: (id: string) => void;
 	onRetry: (localId: string) => void;
 	onDiscard: (localId: string) => void;
@@ -113,13 +117,11 @@ const SecretMessageRow = memo(function SecretMessageRow({
 	message,
 	menuOpen,
 	isPinned,
-	partnerName,
 	actions: a,
 }: {
 	message: SecretMessage;
 	menuOpen: boolean;
 	isPinned: boolean;
-	partnerName: string;
 	actions: RowActions;
 }) {
 	const { sendState, replyTo } = message;
@@ -130,14 +132,15 @@ const SecretMessageRow = memo(function SecretMessageRow({
 				data-secret-id={message.id}
 				className={`message-row secret-message-row ${message.fromMe ? "message-row-mine" : ""}`}
 			>
-				<div className="secret-collapsed-row">
+				<button
+					type="button"
+					className="secret-collapsed-row"
+					title="Show message"
+					onClick={() => a.onShow(message)}
+				>
 					<EyeOff size={12} aria-hidden="true" />
-					<span>Hidden message</span>
-					<span aria-hidden="true">·</span>
-					<button type="button" onClick={() => a.onShowForMe(message)}>
-						Show
-					</button>
-				</div>
+					Hidden message
+				</button>
 			</div>
 		);
 	}
@@ -179,24 +182,9 @@ const SecretMessageRow = memo(function SecretMessageRow({
 								Edit
 							</button>
 						)}
-						{message.fromMe && (
-							<button
-								type="button"
-								onClick={() => a.onPartnerVisibility(message)}
-							>
-								{message.hiddenFromPartner ? (
-									<Eye size={14} />
-								) : (
-									<EyeOff size={14} />
-								)}
-								{message.hiddenFromPartner
-									? `Show to ${partnerName}`
-									: `Hide from ${partnerName}`}
-							</button>
-						)}
-						<button type="button" onClick={() => a.onHideForMe(message)}>
+						<button type="button" onClick={() => a.onHide(message)}>
 							<EyeOff size={14} />
-							Hide for me
+							Hide
 						</button>
 						{/* Every secret chat is 1:1: either side may delete any message. */}
 						<button
@@ -237,15 +225,6 @@ const SecretMessageRow = memo(function SecretMessageRow({
 					<p>{message.text}</p>
 				)}
 				<span className="message-meta">
-					{message.hiddenFromPartner && (
-						<span
-							className="secret-hidden-badge"
-							title={`${partnerName} can't see this message`}
-						>
-							<EyeOff size={11} aria-hidden="true" />
-							Hidden from {partnerName}
-						</span>
-					)}
 					{message.editedAtMs !== undefined && (
 						<span className="edited-tag">edited</span>
 					)}
@@ -287,10 +266,8 @@ export function SecretChatScreen({
 	pin,
 	unpin,
 	hide,
-	hideFromPartner,
-	showToPartner,
-	hideForMe,
-	showForMe,
+	hideMessage,
+	showMessage,
 	retry,
 	discard,
 	deleteMessage,
@@ -314,8 +291,12 @@ export function SecretChatScreen({
 	const [replyTo, setReplyTo] = useState<SecretMessage | null>(null);
 	const [editing, setEditing] = useState<SecretMessage | null>(null);
 	const [pinning, setPinning] = useState<SecretMessage | null>(null);
-	const [hidingFromPartner, setHidingFromPartner] =
-		useState<SecretMessage | null>(null);
+	// The Hide / Show confirm (Show only asks when we had also hidden the
+	// message from the partner).
+	const [visibilityDialog, setVisibilityDialog] = useState<{
+		mode: "hide" | "show";
+		message: SecretMessage;
+	} | null>(null);
 	const [pinnedIndex, setPinnedIndex] = useState(0);
 	// The newest page is in (older paging starts only after that).
 	const [ready, setReady] = useState(false);
@@ -543,24 +524,16 @@ export function SecretChatScreen({
 				setMessageMenuId(null);
 				setDeletingMessage(message);
 			},
-			onPartnerVisibility: (message) => {
+			onHide: (message) => {
 				setMessageMenuId(null);
+				setVisibilityDialog({ mode: "hide", message });
+			},
+			onShow: (message) => {
 				if (message.hiddenFromPartner) {
-					showToPartner(chatId, message.id).catch(() =>
-						setError("Couldn't show the message — try again."),
-					);
-				} else {
-					setHidingFromPartner(message);
+					setVisibilityDialog({ mode: "show", message });
+					return;
 				}
-			},
-			onHideForMe: (message) => {
-				setMessageMenuId(null);
-				hideForMe(chatId, message.id).catch(() =>
-					setError("Couldn't hide the message — try again."),
-				);
-			},
-			onShowForMe: (message) => {
-				showForMe(chatId, message.id).catch(() =>
+				showMessage(chatId, message.id, false).catch(() =>
 					setError("Couldn't show the message — try again."),
 				);
 			},
@@ -573,28 +546,26 @@ export function SecretChatScreen({
 			},
 			onDiscard: (localId) => discard(chatId, localId),
 		}),
-		[
-			chatId,
-			retry,
-			discard,
-			unpin,
-			showToPartner,
-			hideForMe,
-			showForMe,
-			scrollToMessage,
-		],
+		[chatId, retry, discard, unpin, showMessage, scrollToMessage],
 	);
 	const cancelPinning = useCallback(() => setPinning(null), []);
-	const cancelHidingFromPartner = useCallback(
-		() => setHidingFromPartner(null),
+	const cancelVisibilityDialog = useCallback(
+		() => setVisibilityDialog(null),
 		[],
 	);
-	function confirmHideFromPartner() {
-		if (!hidingFromPartner) return;
-		hideFromPartner(chatId, hidingFromPartner.id).catch(() =>
-			setError("Couldn't hide the message — try again."),
-		);
-		setHidingFromPartner(null);
+	function confirmVisibility(forBoth: boolean) {
+		if (!visibilityDialog) return;
+		const { mode, message } = visibilityDialog;
+		setVisibilityDialog(null);
+		if (mode === "hide") {
+			hideMessage(chatId, message.id, forBoth).catch(() =>
+				setError("Couldn't hide the message — try again."),
+			);
+		} else {
+			showMessage(chatId, message.id, forBoth).catch(() =>
+				setError("Couldn't show the message — try again."),
+			);
+		}
 	}
 	function confirmPin(forBoth: boolean) {
 		if (!pinning) return;
@@ -841,7 +812,6 @@ export function SecretChatScreen({
 								message={message}
 								menuOpen={messageMenuId === message.id}
 								isPinned={message.pinned === true || pinnedIds.has(message.id)}
-								partnerName={name}
 								actions={rowActions}
 							/>
 						))}
@@ -940,11 +910,12 @@ export function SecretChatScreen({
 				/>
 			)}
 
-			{hidingFromPartner && (
-				<HideFromPartnerDialog
+			{visibilityDialog && (
+				<HideMessageDialog
+					mode={visibilityDialog.mode}
 					partnerName={name}
-					onCancel={cancelHidingFromPartner}
-					onConfirm={confirmHideFromPartner}
+					onCancel={cancelVisibilityDialog}
+					onConfirm={confirmVisibility}
 					overlayClassName="secret-overlay"
 					cardClassName="secret-dialog"
 				/>

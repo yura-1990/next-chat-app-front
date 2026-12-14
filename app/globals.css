@@ -4841,7 +4841,7 @@ label.search-field input::placeholder {
 	opacity: 0.7;
 }
 
-/* "Hide for me": a slim placeholder instead of the bubble. */
+/* A hidden message: a slim placeholder instead of the bubble; click shows it. */
 .secret-collapsed-row {
 	display: inline-flex;
 	align-items: center;
@@ -4849,27 +4849,17 @@ label.search-field input::placeholder {
 	padding: 4px 10px;
 	border: 1px dashed color-mix(in srgb, var(--secret-tint) 30%, var(--line));
 	border-radius: 999px;
-	font-size: 12px;
-	color: var(--subtle);
-}
-
-.secret-collapsed-row button {
-	padding: 0;
-	border: 0;
 	background: none;
 	font: inherit;
-	font-weight: 600;
-	color: var(--secret-tint);
+	font-size: 12px;
+	color: var(--subtle);
 	cursor: pointer;
 }
 
-/* Our message, hidden from the partner. */
-.secret-hidden-badge {
-	display: inline-flex;
-	align-items: center;
-	gap: 3px;
-	margin-right: 6px;
+.secret-collapsed-row:hover,
+.secret-collapsed-row:focus-visible {
 	color: var(--secret-tint);
+	border-color: color-mix(in srgb, var(--secret-tint) 60%, var(--line));
 }
 
 .secret-bubble-failed {
