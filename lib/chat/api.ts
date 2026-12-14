@@ -56,7 +56,7 @@ type RawReplyPreview = {
 	text: string;
 	media_kind: string | null;
 	deleted: boolean;
-	/** Secret chats: hidden from the caller by its author (text is ""). */
+	/** Secret chats: the other member withheld it from the caller (text is ""). */
 	hidden?: boolean;
 	/** Secret chats: the caller collapsed it ("Hide for me"). */
 	self_hidden?: boolean;
@@ -84,7 +84,7 @@ type RawMessage = {
 	pinned: boolean;
 	/** Only in the pinned list: a pin only the caller sees. */
 	personal?: boolean;
-	/** Secret chats, author only: hidden from the partner. */
+	/** Secret chats: the caller withheld it from the other member. */
 	hidden_from_partner?: boolean;
 	/** Secret chats: the caller collapsed it ("Hide for me"). */
 	self_hidden?: boolean;
@@ -139,7 +139,7 @@ export type ApiReplyPreview = {
 	text: string;
 	mediaKind: string | null;
 	deleted: boolean;
-	/** Secret chats: hidden from the caller by its author (text is ""). */
+	/** Secret chats: the other member withheld it from the caller (text is ""). */
 	hidden: boolean;
 	/** Secret chats: the caller collapsed the quoted message. */
 	selfHidden: boolean;
@@ -167,7 +167,7 @@ export type ApiMessage = {
 	pinned: boolean;
 	/** Pinned list only: a personal pin (visible to the caller alone). */
 	personal: boolean;
-	/** Secret chats, author only: hidden from the partner. */
+	/** Secret chats: the caller withheld it from the other member. */
 	hiddenFromPartner: boolean;
 	/** Secret chats: the caller collapsed it ("Hide for me"). */
 	selfHidden: boolean;

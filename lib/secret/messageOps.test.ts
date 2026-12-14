@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
 	applyDelete,
 	applyEdit,
+	applyOverrides,
 	collapseMessage,
 	expandMessage,
 	hideFromView,
@@ -198,5 +199,49 @@ describe("control kinds", () => {
 		for (const kind of ["text", "system", ""]) {
 			expect(isSecretControlKind(kind)).toBe(false);
 		}
+	});
+});
+
+describe("applyOverrides", () => {
+	const none = {
+		removed: new Set<string>(),
+		partnerHidden: new Set<string>(),
+		collapsed: new Map<string, boolean>(),
+	};
+
+	test("no overrides: same array", () => {
+		const list = [msg("1"), msg("2", { replyTo: quoteOf("1") })];
+		expect(applyOverrides(list, none)).toBe(list);
+	});
+
+	test("a row collapsed mid-fetch lands collapsed, with no plaintext", () => {
+		const list = [msg("1"), msg("2", { replyTo: quoteOf("1") })];
+		const next = applyOverrides(list, {
+			...none,
+			collapsed: new Map([["1", true]]),
+		});
+		expect(next[0].text).toBe(null);
+		expect(next[0].selfHidden).toBe(true);
+		expect(next[1].replyTo?.text).toBe(null);
+		expect(next[1].replyTo?.hidden).toBe(true);
+	});
+
+	test("rows withheld or deleted-for-me mid-fetch are dropped", () => {
+		const list = [msg("1"), msg("2", { replyTo: quoteOf("1") }), msg("3")];
+		const next = applyOverrides(list, {
+			...none,
+			removed: new Set(["3"]),
+			partnerHidden: new Set(["1"]),
+		});
+		expect(next.map((m) => m.id)).toEqual(["2"]);
+		expect(next[0].replyTo?.hidden).toBe(true);
+		expect(next[0].replyTo?.text).toBe(null);
+	});
+
+	test("collapsed = false leaves rows alone", () => {
+		const list = [msg("1")];
+		expect(
+			applyOverrides(list, { ...none, collapsed: new Map([["1", false]]) }),
+		).toBe(list);
 	});
 });

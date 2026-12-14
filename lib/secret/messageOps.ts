@@ -11,7 +11,7 @@ export type SecretReply = {
 	text: string | null;
 	deleted: boolean;
 	/**
-	 * "Hidden message": hidden from us by its author, or collapsed by us
+	 * "Hidden message": withheld from us by the partner, or collapsed by us
 	 * ("Hide for me"). Its ciphertext is not decrypted.
 	 */
 	hidden?: boolean;
@@ -30,7 +30,7 @@ export type SecretMessage = {
 	pinned?: boolean;
 	/** In the pinned list: a pin only this user sees ("only you"). */
 	personalPin?: boolean;
-	/** Our own message, hidden from the partner by us. */
+	/** We withheld this message (ours or theirs) from the partner. */
 	hiddenFromPartner?: boolean;
 	/**
 	 * Collapsed by us ("Hide for me"): text stays null and the ciphertext
@@ -154,7 +154,7 @@ export function setPinnedFlag(
 	);
 }
 
-/** Our message `id` is (`true`) or isn't hidden from the partner. */
+/** Message `id` is (`true`) or isn't withheld by us from the partner. */
 export function setHiddenFromPartner(
 	list: SecretMessage[],
 	id: string,
@@ -248,3 +248,42 @@ export function isSecretControlKind(kind: string): boolean {
  * is hidden from the viewer (its text is then empty).
  */
 export const HIDDEN_REPLY_KIND = "hidden";
+
+/** Visibility changes made this session, newer than any fetch in flight. */
+export type VisibilityOverrides = {
+	/** Deleted for me: gone from the view. */
+	removed: ReadonlySet<string>;
+	/** Withheld from us by the partner: gone, and quotes of them hidden. */
+	partnerHidden: ReadonlySet<string>;
+	/** "Hide" for me (true = collapsed); quotes of collapsed ones hidden. */
+	collapsed: ReadonlyMap<string, boolean>;
+};
+
+/**
+ * Re-applies this session's hides to rows decrypted by a fetch that was
+ * already in flight, so a row hidden meanwhile never lands as plaintext.
+ * Same array back when nothing changes.
+ */
+export function applyOverrides(
+	list: SecretMessage[],
+	o: VisibilityOverrides,
+): SecretMessage[] {
+	const kept = list.filter(
+		(m) => !o.removed.has(m.id) && !o.partnerHidden.has(m.id),
+	);
+	return mapList(kept.length === list.length ? list : kept, (m) => {
+		let out = m;
+		if (o.collapsed.get(m.id) === true && !(m.selfHidden && m.text === null)) {
+			out = { ...out, text: null, selfHidden: true };
+		}
+		const q = m.replyTo;
+		if (
+			q &&
+			!(q.hidden && q.text === null) &&
+			(o.partnerHidden.has(q.id) || o.collapsed.get(q.id) === true)
+		) {
+			out = { ...out, replyTo: { ...q, text: null, hidden: true } };
+		}
+		return out;
+	});
+}

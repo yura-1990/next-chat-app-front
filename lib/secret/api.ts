@@ -221,9 +221,10 @@ function visibilityPath(chatId: string, messageId: string, what: string) {
 }
 
 /**
- * `PUT` / `DELETE .../hidden-from-partner` — the author hides their own
- * message from the partner, or shows it again. Idempotent. Throws
- * `SecretApiError` 403 (not the author / not a member), 404, 400.
+ * `PUT` / `DELETE .../hidden-from-partner` — withholds any message we can
+ * see from the partner, or (only if we withheld it) shows it again.
+ * Idempotent. Throws `SecretApiError` 403 (not a member), 404 (unknown or
+ * withheld from us), 400.
  */
 export async function setHiddenFromPartner(
 	token: string,

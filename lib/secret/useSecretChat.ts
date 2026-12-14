@@ -36,6 +36,7 @@ import {
 import {
 	applyDelete,
 	applyEdit,
+	applyOverrides,
 	collapseMessage,
 	expandMessage,
 	HIDDEN_REPLY_KIND,
@@ -129,7 +130,7 @@ type ReplySource = {
 	authorId: string;
 	text: string;
 	deleted: boolean;
-	/** Hidden from us by its author: the server withheld `text`. */
+	/** The partner withheld it from us: the server sent no `text`. */
 	hidden: boolean;
 	/** Collapsed by us ("Hide for me"), per the server. */
 	selfHidden: boolean;
@@ -313,7 +314,7 @@ class Vault {
 	 * the event landed must not bring them back.
 	 */
 	private readonly partnerHidden = new Set<string>();
-	/** Our messages' hidden-from-partner state changed this session. */
+	/** Messages we withheld from the partner, as changed this session. */
 	private readonly hiddenFromPartnerIds = new Map<string, boolean>();
 	/** Sent, not yet echoed, by client_nonce (plaintext: memory only). */
 	private readonly outbox = new Map<string, Outgoing>();
@@ -604,8 +605,37 @@ class Vault {
 		} catch {
 			text = null;
 		}
-		if (epoch === this.epoch) this.plain.set(id, { body, text });
+		if (epoch === this.epoch) {
+			if (this.collapsed.get(id) === true) {
+				// Hidden while decrypting: keep only the ciphertext.
+				this.collapsedBodies.set(id, { authorId, body });
+			} else if (!this.partnerHidden.has(id)) {
+				this.plain.set(id, { body, text });
+			}
+		}
 		return text;
+	}
+
+	/**
+	 * Rows decrypted by a fetch: re-applies hides that landed while it was
+	 * in flight (they were read before the decrypt await), and forgets any
+	 * plaintext of rows that must not show it.
+	 */
+	private settle(list: SecretMessage[]): SecretMessage[] {
+		for (const m of list) {
+			if (
+				this.collapsed.get(m.id) === true ||
+				this.partnerHidden.has(m.id) ||
+				this.hiddenIds.has(m.id)
+			) {
+				this.plain.delete(m.id);
+			}
+		}
+		return applyOverrides(list, {
+			removed: this.hiddenIds,
+			partnerHidden: this.partnerHidden,
+			collapsed: this.collapsed,
+		});
 	}
 
 	/**
@@ -1094,14 +1124,14 @@ class Vault {
 				: null,
 		]);
 		if (epoch !== this.epoch || !this.loaded.has(chatId)) return;
-		if (pinned) this.commitPinned(chatId, pinned);
+		if (pinned) this.commitPinned(chatId, this.settle(pinned));
 		this.notePage(chatId, page, false);
 		for (const id of removed) this.plain.delete(id);
 		this.commitMessages(
 			chatId,
 			mergeMessages(
 				this.messageMap.get(chatId) ?? EMPTY_MESSAGES,
-				decrypted,
+				this.settle(decrypted),
 				removed,
 			),
 		);
@@ -1158,7 +1188,7 @@ class Vault {
 				chatId,
 				mergeMessages(
 					this.messageMap.get(chatId) ?? EMPTY_MESSAGES,
-					decrypted,
+					this.settle(decrypted),
 					removed,
 				),
 			);
@@ -1630,7 +1660,7 @@ class Vault {
 	/**
 	 * A per-message visibility change (control event; `messageId` is the
 	 * event's text). `actorId` is who changed it: for hide/show-to-partner
-	 * that's the author.
+	 * that's the hider, who may or may not be the author.
 	 */
 	private onVisibility(
 		chatId: string,

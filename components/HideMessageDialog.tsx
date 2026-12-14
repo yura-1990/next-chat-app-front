@@ -93,6 +93,11 @@ export function HideMessageDialog({
 						<span className="pin-dialog-knob" />
 					</span>
 				</button>
+				{hide && forBoth && (
+					<p className="pin-dialog-desc hide-dialog-warning">
+						If {partnerName} already saw it, they may have a copy.
+					</p>
+				)}
 
 				<div className="pin-dialog-actions">
 					<button
