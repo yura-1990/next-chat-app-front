@@ -1,10 +1,10 @@
 "use client";
 
-import { Lock, X } from "lucide-react";
+import { ChevronRight, Lock, Settings, ShieldCheck } from "lucide-react";
 import { useEffect, useRef } from "react";
 
 export const SECRET_INFO_COPY =
-	"To use secret chats, set a Secret Chat password in Settings → Secret Chat";
+	"Create a Secret Chat password to start end-to-end encrypted chats.";
 
 type Props = {
 	/** Body text. Defaults to the "set a password first" info copy. */
@@ -15,8 +15,9 @@ type Props = {
 };
 
 /**
- * The small Secret Chat notice card: the "set a password first" info (with
- * an "Open settings" button) and the one-line notices the chat menu needs
+ * The small Secret Chat notice card, built like the Pin/Delete dialogs: the
+ * "set a password first" info (with an "Open settings" button and the
+ * Settings › Secret Chat path) and the one-line notices the chat menu needs
  * (partner not ready, blocked) — the app has no toast system.
  */
 export function SecretInfoDialog({
@@ -27,6 +28,7 @@ export function SecretInfoDialog({
 	const primaryRef = useRef<HTMLButtonElement>(null);
 	const onCloseRef = useRef(onClose);
 	onCloseRef.current = onClose;
+	const setup = Boolean(onOpenSettings);
 
 	useEffect(() => {
 		primaryRef.current?.focus();
@@ -43,45 +45,64 @@ export function SecretInfoDialog({
 	}, []);
 
 	return (
-		<div className="modal-overlay secret-overlay">
+		<div className="modal-overlay pin-dialog-overlay">
 			<div
-				className="modal-card secret-dialog"
+				className="modal-card pin-dialog secret-info-dialog"
 				role="dialog"
 				aria-modal="true"
 				aria-labelledby="secret-info-title"
+				aria-describedby="secret-info-desc"
 			>
-				<div className="forward-card-header">
-					<h2 id="secret-info-title" className="secret-dialog-title">
-						<span className="secret-dialog-icon">
-							<Lock size={15} />
-						</span>
-						Secret chat
-					</h2>
-					<button
-						type="button"
-						className="icon-button"
-						onClick={onClose}
-						aria-label="Close"
-					>
-						<X size={18} />
-					</button>
+				<div className="pin-dialog-icon secret-info-icon" aria-hidden="true">
+					{setup ? (
+						<Lock size={22} strokeWidth={2.2} />
+					) : (
+						<ShieldCheck size={22} strokeWidth={2.2} />
+					)}
 				</div>
-				<p className="modal-copy secret-info-copy">{message}</p>
-				<div className="modal-actions">
-					{onOpenSettings ? (
+				<h2 id="secret-info-title" className="pin-dialog-title">
+					{setup ? "Set up Secret Chat" : "Secret chat"}
+				</h2>
+				<p id="secret-info-desc" className="pin-dialog-desc">
+					{message}
+				</p>
+
+				{setup && (
+					<div className="secret-info-path">
+						<span className="secret-info-path-step">
+							<Settings size={13} aria-hidden="true" />
+							Settings
+						</span>
+						<ChevronRight size={13} aria-hidden="true" />
+						<span className="secret-info-path-step is-target">
+							<Lock size={13} aria-hidden="true" />
+							Secret Chat
+						</span>
+					</div>
+				)}
+
+				<div
+					className={`pin-dialog-actions${setup ? "" : " secret-info-single"}`}
+				>
+					{setup ? (
 						<>
-							<button type="button" className="modal-cancel" onClick={onClose}>
+							<button
+								type="button"
+								className="pin-dialog-cancel"
+								onClick={onClose}
+							>
 								Not now
 							</button>
 							<button
 								ref={primaryRef}
 								type="button"
-								className="modal-submit"
+								className="pin-dialog-confirm secret-info-confirm"
 								onClick={() => {
 									onClose();
-									onOpenSettings();
+									onOpenSettings?.();
 								}}
 							>
+								<Settings size={15} strokeWidth={2.4} aria-hidden="true" />
 								Open settings
 							</button>
 						</>
@@ -89,7 +110,7 @@ export function SecretInfoDialog({
 						<button
 							ref={primaryRef}
 							type="button"
-							className="modal-submit"
+							className="pin-dialog-confirm secret-info-confirm"
 							onClick={onClose}
 						>
 							OK
