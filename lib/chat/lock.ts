@@ -60,8 +60,13 @@ function toLockOutcome(raw: {
 }): LockOutcome {
 	if (raw.ok) return { ok: true };
 	// `wrong_credentials` is reset-with-password's "wrong username or
-	// password" — same counter, same shape.
-	if (raw.reason === "wrong_passcode" || raw.reason === "wrong_credentials") {
+	// password", `wrong_password` is session terminate's — same counter,
+	// same shape.
+	if (
+		raw.reason === "wrong_passcode" ||
+		raw.reason === "wrong_credentials" ||
+		raw.reason === "wrong_password"
+	) {
 		return {
 			ok: false,
 			reason: "wrong_passcode",
