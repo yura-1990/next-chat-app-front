@@ -8,6 +8,7 @@ import {
 	useState,
 } from "react";
 import * as api from "@/lib/chat/api";
+import type { LoginNotice } from "@/lib/chat/loginNotice";
 import {
 	avatarForUsername,
 	colorForUsername,
@@ -59,8 +60,10 @@ export type UIMessage = {
 	id: string;
 	text: string;
 	time: string;
-	// When it was sent (ms) — for relative times ("2 min ago").
+	// When it was sent (ms).
 	createdAtMs?: number;
+	// Notifications chat: a login notice (card with It's me / Terminate).
+	notice?: LoginNotice;
 	fromMe: boolean;
 	media?: UIMedia;
 	// Shared by every message sent together as one multi-photo batch —
@@ -180,6 +183,7 @@ function uiMessageFromApi(m: api.ApiMessage, myUserId: string): UIMessage {
 		deleted: m.deleted,
 		isSystem: m.isSystem,
 		pinned: m.pinned,
+		notice: m.notice ?? undefined,
 		personalPin: m.personal || undefined,
 	};
 }
@@ -726,20 +730,6 @@ export function useChatSession(
 		[session],
 	);
 
-	// Marks a chat read without making it the active one — the header
-	// notifications panel reads the system chat this way.
-	const markChatRead = useCallback(
-		(chatId: string) => {
-			setConversations((current) => {
-				const existing = current[chatId];
-				if (!existing || existing.unreadCount === 0) return current;
-				return { ...current, [chatId]: { ...existing, unreadCount: 0 } };
-			});
-			if (session) void api.markChatRead(session.token, chatId);
-		},
-		[session],
-	);
-
 	const appendMessage = useCallback((chatId: string, message: UIMessage) => {
 		setConversations((current) => {
 			const existing = current[chatId];
@@ -947,6 +937,33 @@ export function useChatSession(
 					setPartnerTyping(chatId, false);
 					clearTimeout(typingTimeoutsRef.current[chatId]);
 					appendMessage(chatId, message);
+					if (conversationsRef.current[chatId]?.isNotifications) {
+						// The WS frame has no `notice` (login card data):
+						// refetch the latest page and merge it in.
+						void api
+							.listMessages(current.token, chatId)
+							.then((latest) => {
+								setConversations((state) => {
+									const existing = state[chatId];
+									if (!existing) return state;
+									const byId = new Map(existing.messages.map((m) => [m.id, m]));
+									for (const m of latest) {
+										if (hiddenIdsRef.current.has(m.id)) continue;
+										byId.set(m.id, uiMessageFromApi(m, current.userId));
+									}
+									return {
+										...state,
+										[chatId]: {
+											...existing,
+											messages: [...byId.values()].sort((x, y) =>
+												compareSnowflakeIds(x.id, y.id),
+											),
+										},
+									};
+								});
+							})
+							.catch(() => {});
+					}
 					if (message.isSystem) {
 						// A system notice ("X joined the channel", "Y created
 						// the group") is exactly when membership/subscriber
@@ -2378,7 +2395,6 @@ export function useChatSession(
 		notifyTyping,
 		ensureMessagesLoaded,
 		loadOlderMessages,
-		markChatRead,
 		refreshPinnedMessages,
 		pinMessage,
 		unpinMessage,

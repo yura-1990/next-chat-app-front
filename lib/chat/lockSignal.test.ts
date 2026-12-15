@@ -3,6 +3,7 @@ import {
 	consumeJustUnlocked,
 	markJustUnlocked,
 	reportStatus,
+	reportTerminated,
 	setOnLocked,
 	setOnUnauthorized,
 } from "./lockSignal";
@@ -39,5 +40,19 @@ describe("reportStatus", () => {
 		reportStatus(401);
 		off();
 		expect(calls).toBe(1);
+	});
+});
+
+describe("terminated (WS 4401)", () => {
+	test("goes down the signed-out path with its own notice", () => {
+		const notices: (string | undefined)[] = [];
+		const off = setOnUnauthorized((notice) => notices.push(notice));
+		reportTerminated();
+		reportStatus(401);
+		off();
+		expect(notices).toEqual([
+			"This session was terminated from another device.",
+			undefined,
+		]);
 	});
 });

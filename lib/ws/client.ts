@@ -1,8 +1,14 @@
-import { LOCKED_STATUS, reportStatus } from "@/lib/chat/lockSignal";
+import {
+	LOCKED_STATUS,
+	reportStatus,
+	reportTerminated,
+} from "@/lib/chat/lockSignal";
 import { Envelope, Op } from "@/lib/proto/chat";
 
 /** Close code the gateway uses for a device session App Lock has locked. */
 export const WS_CLOSE_LOCKED = 4423;
+/** Close code: this device session was terminated from another device. */
+export const WS_CLOSE_TERMINATED = 4401;
 
 type EnvelopePayload = Envelope["payload"];
 
@@ -203,6 +209,13 @@ export class GatewayClient {
 				this.closedByUser = true;
 				this.opts.onClose?.();
 				reportStatus(LOCKED_STATUS);
+				return;
+			}
+			if (event.code === WS_CLOSE_TERMINATED) {
+				// Session gone server-side: never reconnect; sign out here.
+				this.closedByUser = true;
+				this.opts.onClose?.();
+				reportTerminated();
 				return;
 			}
 			this.opts.onClose?.();

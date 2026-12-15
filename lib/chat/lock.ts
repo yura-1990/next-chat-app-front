@@ -233,3 +233,34 @@ export function reportTamper(token: string, kind: string): void {
 		keepalive: true,
 	}).catch(() => {});
 }
+
+/**
+ * "It's me" on a login notice: `POST /security/sessions/{sid}/confirm`.
+ * 401 / 423 throw `ApiError` (423 is broadcast like every lock call).
+ */
+export async function confirmLoginSession(
+	token: string,
+	sid: string,
+): Promise<void> {
+	await request(`/security/sessions/${encodeURIComponent(sid)}/confirm`, {
+		method: "POST",
+		token,
+	});
+}
+
+/**
+ * "Terminate" on a login notice: `POST /security/sessions/{sid}/terminate`
+ * with the account password. Failures come back like reset-with-password
+ * (`wrong_credentials` + attempts, `locked_out`, `force_logout`).
+ */
+export async function terminateLoginSession(
+	token: string,
+	sid: string,
+	password: string,
+): Promise<LockOutcome> {
+	const body = (await request(
+		`/security/sessions/${encodeURIComponent(sid)}/terminate`,
+		{ method: "POST", token, body: JSON.stringify({ password }) },
+	)) as Parameters<typeof toLockOutcome>[0];
+	return toLockOutcome(body);
+}

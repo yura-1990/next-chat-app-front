@@ -1,4 +1,5 @@
 import { reportStatus } from "@/lib/chat/lockSignal";
+import { type LoginNotice, parseLoginNotice } from "@/lib/chat/loginNotice";
 
 const HTTP_URL =
 	process.env.NEXT_PUBLIC_GATEWAY_HTTP_URL ?? "http://127.0.0.1:8080";
@@ -86,6 +87,8 @@ type RawMessage = {
 	deleted: boolean;
 	kind: string;
 	pinned: boolean;
+	/** Notifications chat: structured data, e.g. a login notice. */
+	notice?: unknown;
 	/** Only in the pinned list: a pin only the caller sees. */
 	personal?: boolean;
 	/** Secret chats: the caller withheld it from the other member. */
@@ -172,6 +175,8 @@ export type ApiMessage = {
 	deleted: boolean;
 	isSystem: boolean;
 	pinned: boolean;
+	/** Notifications chat: a login notice with its actions. */
+	notice: LoginNotice | null;
 	/** Pinned list only: a personal pin (visible to the caller alone). */
 	personal: boolean;
 	/** Secret chats: the caller withheld it from the other member. */
@@ -224,6 +229,7 @@ function messageFromRaw(m: RawMessage): ApiMessage {
 		deleted: m.deleted,
 		isSystem: m.kind === "system",
 		pinned: m.pinned,
+		notice: parseLoginNotice(m.notice),
 		personal: m.personal ?? false,
 		hiddenFromPartner: m.hidden_from_partner ?? false,
 		selfHidden: m.self_hidden ?? false,

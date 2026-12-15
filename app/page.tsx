@@ -92,6 +92,7 @@ import { EmojiGifPicker } from "@/components/EmojiGifPicker";
 import { ForwardDialog } from "@/components/ForwardDialog";
 import { LanguageDialog } from "@/components/LanguageDialog";
 import { LockSetupDialog } from "@/components/LockSetupDialog";
+import { LoginNoticeCard } from "@/components/LoginNoticeCard";
 import { MediaLightbox } from "@/components/MediaLightbox";
 import { NotificationsBell } from "@/components/NotificationsBell";
 import { PinMessageDialog } from "@/components/PinMessageDialog";
@@ -1603,9 +1604,13 @@ export default function Home() {
 
 	// The server no longer accepts this token (expired, pre-v2 token with
 	// the lock on, or a device session dropped after too many attempts).
-	const signedOut = useCallback(() => {
+	const signedOut = useCallback((notice?: unknown) => {
 		clearSession();
-		setSignInNotice("Please sign in again.");
+		// Also wired straight to handlers that pass an event — only a
+		// string is a notice.
+		setSignInNotice(
+			typeof notice === "string" ? notice : "Please sign in again.",
+		);
 		setPhase("checking");
 		setCheckRun((run) => run + 1);
 	}, []);
@@ -1690,7 +1695,7 @@ function ChatApp({
 	onSignInNoticeShown,
 }: {
 	onLocked: () => void;
-	onSignedOut: () => void;
+	onSignedOut: (notice?: string) => void;
 	signInNotice: string | null;
 	/** Drops the notice once the user signs in — it is shown only once. */
 	onSignInNoticeShown: () => void;
@@ -1786,6 +1791,10 @@ function ChatApp({
 	const [groupsChannelsViewOpen, setGroupsChannelsViewOpen] = useState(false);
 	const [createMenuOpen, setCreateMenuOpen] = useState(false);
 	const [savedMessagesPinned, setSavedMessagesPinned] = useState(false);
+	// Header bell: shows the system Notifications chat in the list.
+	const [notificationsPinned, setNotificationsPinned] = useState(false);
+	// The chat that was open before the bell opened Notifications.
+	const beforeNotificationsRef = useRef<string | null>(null);
 	const [mobileListOpen, setMobileListOpen] = useState(false);
 	const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_DEFAULT_WIDTH);
 	const [resizingSidebar, setResizingSidebar] = useState(false);
@@ -1918,8 +1927,8 @@ function ChatApp({
 	const [chatActionBusy, setChatActionBusy] = useState(false);
 	const [chatActionError, setChatActionError] = useState<string | null>(null);
 	const t = copy[locale];
-	// The system Notifications chat lives behind the header bell, never in
-	// any chat list, picker or search.
+	// The system Notifications chat is in the chat list only while the
+	// header bell pins it (like Saved Messages); never in pickers.
 	const conversations = useMemo(
 		() => session.conversations.filter((c) => !c.isNotifications),
 		[session.conversations],
@@ -1927,29 +1936,15 @@ function ChatApp({
 	const notificationsChat = session.conversations.find(
 		(c) => c.isNotifications,
 	);
-	const { ensureMessagesLoaded, loadOlderMessages, hideMessage } = session;
-	const loadNotificationsHistory = useCallback(
-		(chatId: string) => void ensureMessagesLoaded(chatId).catch(() => {}),
-		[ensureMessagesLoaded],
-	);
-	const loadOlderNotifications = useCallback(
-		(chatId: string) => void loadOlderMessages(chatId).catch(() => {}),
-		[loadOlderMessages],
-	);
-	const hideNotification = useCallback(
-		(chatId: string, messageId: string) => {
-			void hideMessage(chatId, messageId).then((result) => {
-				if (!result.ok) {
-					setSecretNotice({
-						message: `Couldn't delete the notification — ${result.error}.`,
-					});
-				}
-			});
-		},
-		[hideMessage],
+	const listConversations = useMemo(
+		() =>
+			notificationsPinned && notificationsChat
+				? [notificationsChat, ...conversations]
+				: conversations,
+		[notificationsPinned, notificationsChat, conversations],
 	);
 	const active =
-		conversations.find((conversation) => conversation.id === activeId) ??
+		listConversations.find((conversation) => conversation.id === activeId) ??
 		conversations[0] ??
 		null;
 	// A channel is a broadcast surface — only the owner/admins may post;
@@ -2132,7 +2127,9 @@ function ChatApp({
 	// active chat on load) stays activity-ordered, so opening the app
 	// doesn't silently redirect a returning user away from their actual
 	// most recent conversation.
-	const filtered = conversations
+	const pinRank = (c: UIConversation) =>
+		savedMessagesPinned && c.isSelf ? 0 : c.isNotifications ? 1 : 2;
+	const filtered = listConversations
 		.filter((conversation) => {
 			if (conversation.archived) return false;
 			if (!conversation.isSelf && blockedUserIds.has(conversation.otherUserId))
@@ -2155,11 +2152,9 @@ function ChatApp({
 					m.text.toLowerCase().includes(trimmedQuery),
 			);
 		})
-		.sort((a, b) => {
-			if (!savedMessagesPinned) return 0;
-			return a.isSelf === b.isSelf ? 0 : a.isSelf ? -1 : 1;
-		});
-	const savedPinned = savedMessagesPinned && filtered[0]?.isSelf === true;
+		// Pinned first: Saved Messages, then Notifications.
+		.sort((a, b) => pinRank(a) - pinRank(b));
+	const savedPinned = filtered[0] !== undefined && pinRank(filtered[0]) < 2;
 
 	// When a chat only matched because of something *in* it rather than its
 	// name, show that message as the subtitle instead of the normal last-
@@ -3520,11 +3515,27 @@ function ChatApp({
 				</button>
 				<div className="header-actions-right">
 					<NotificationsBell
-						chat={notificationsChat}
-						loadHistory={loadNotificationsHistory}
-						loadOlder={loadOlderNotifications}
-						markRead={session.markChatRead}
-						hide={hideNotification}
+						pinned={notificationsPinned}
+						unread={notificationsChat?.unreadCount ?? 0}
+						onClick={() => {
+							if (notificationsPinned) {
+								setNotificationsPinned(false);
+								if (notificationsChat && activeId === notificationsChat.id) {
+									const back = conversations.find(
+										(c) => c.id === beforeNotificationsRef.current,
+									);
+									setActiveId(back?.id ?? conversations[0]?.id ?? null);
+								}
+								return;
+							}
+							setNotificationsPinned(true);
+							if (notificationsChat) {
+								if (activeId !== notificationsChat.id) {
+									beforeNotificationsRef.current = activeId;
+								}
+								selectConversation(notificationsChat.id);
+							}
+						}}
 					/>
 					<button
 						type="button"
@@ -4450,6 +4461,23 @@ function ChatApp({
 															<span className="call-event-time">
 																{message.time}
 															</span>
+														</div>
+													);
+												}
+												if (message.notice && session.session?.token) {
+													return (
+														<div
+															key={message.id}
+															data-message-id={message.id}
+															className="message-row login-notice-row"
+														>
+															<LoginNoticeCard
+																notice={message.notice}
+																text={message.text}
+																time={message.time}
+																token={session.session.token}
+																onSignedOut={onSignedOut}
+															/>
 														</div>
 													);
 												}

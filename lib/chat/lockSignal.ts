@@ -6,7 +6,11 @@
 export const LOCKED_STATUS = 423;
 
 let onLocked: (() => void) | null = null;
-let onUnauthorized: (() => void) | null = null;
+let onUnauthorized: ((notice?: string) => void) | null = null;
+
+/** Login-screen notice after another device terminated this session. */
+export const TERMINATED_NOTICE =
+	"This session was terminated from another device.";
 
 // In-memory only, on purpose: a client-side hop from /lock back to "/"
 // right after a successful unlock must not lock again, but a reload (which
@@ -37,7 +41,9 @@ export function setOnLocked(handler: () => void): () => void {
  * Registers the handler for a 401 on an authenticated call (expired token,
  * or a device session the server dropped); returns its remover.
  */
-export function setOnUnauthorized(handler: () => void): () => void {
+export function setOnUnauthorized(
+	handler: (notice?: string) => void,
+): () => void {
 	onUnauthorized = handler;
 	return () => {
 		if (onUnauthorized === handler) onUnauthorized = null;
@@ -52,4 +58,13 @@ export function setOnUnauthorized(handler: () => void): () => void {
 export function reportStatus(status: number, authed = true): void {
 	if (status === LOCKED_STATUS) onLocked?.();
 	else if (status === 401 && authed) onUnauthorized?.();
+}
+
+/**
+ * The gateway closed the socket with 4401: this device session was
+ * terminated (from a login notice on another device). Same signed-out
+ * path as a 401, with its own notice on the login screen.
+ */
+export function reportTerminated(): void {
+	onUnauthorized?.(TERMINATED_NOTICE);
 }
