@@ -5341,8 +5341,11 @@ label.search-field input::placeholder {
 	display: flex;
 	overflow-y: auto;
 	background: color-mix(in srgb, var(--panel) 55%, transparent);
+	/* Unprefixed only: with both written, the CSS build kept just the
+	   -webkit- one, which Chrome ignores — no blur, and the tamper guard
+	   then (correctly) saw "backdrop-filter: none". The build adds the
+	   Safari prefix itself. */
 	backdrop-filter: blur(22px) saturate(1.25);
-	-webkit-backdrop-filter: blur(22px) saturate(1.25);
 }
 
 .lock-glass-content {
