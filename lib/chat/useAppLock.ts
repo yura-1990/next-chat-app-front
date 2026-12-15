@@ -5,7 +5,8 @@ import { ApiError, lockSession, sendLockHeartbeat } from "@/lib/chat/lock";
 import { LOCKED_STATUS } from "@/lib/chat/lockSignal";
 import { heartbeatDue, isIdle, parseActivityStamp } from "@/lib/chat/lockUi";
 
-export const IDLE_LOCK_MS = 60_000;
+/** Default auto-lock when /me doesn't say otherwise: 1 minute. */
+export const DEFAULT_IDLE_MINUTES = 1;
 export const HEARTBEAT_MS = 30_000;
 /** How often a tab checks whether every tab has gone idle. */
 const IDLE_CHECK_MS = 5_000;
@@ -79,12 +80,14 @@ function trackActivity(): { lastActivity: () => number; stop: () => void } {
  * App Lock v2 on the chat page. The lock itself lives on the server (per
  * device session) and on the `/lock` route; this hook only decides *when*
  * to lock and keeps an active session unlocked:
- * - with the lock on, once every tab has been idle for IDLE_LOCK_MS
- *   (pointer, key, wheel, touch, scroll, mouse move all count) → lock;
- * - every HEARTBEAT_MS, if any tab saw activity since the last beat,
- *   `POST /security/lock/heartbeat` — the server locks the session by
- *   itself once beats stop. Beats go out with the lock off too, so turning
- *   it on later doesn't find the session already expired.
+ * - with the lock on, once every tab has been idle for the chosen
+ *   auto-lock time (`idleMinutes`, 1–300; pointer, key, wheel, touch,
+ *   scroll, mouse move all count) → lock;
+ * - every HEARTBEAT_MS, while some tab was active within that window,
+ *   `POST /security/lock/heartbeat` — the server's own window is only
+ *   90 s, so it locks the session by itself once beats stop. Beats go out
+ *   with the lock off too, so turning it on later doesn't find the
+ *   session already expired.
  * Locking calls `onLock()` at once (the page leaves for `/lock`, unmounting
  * every chat) and fires `POST /security/lock/lock` alongside, capped at
  * 5 s; /lock locks the session again on arrival anyway.
@@ -92,10 +95,13 @@ function trackActivity(): { lastActivity: () => number; stop: () => void } {
 export function useAppLock(opts: {
 	token: string | null;
 	lockEnabled: boolean | null;
+	/** Auto-lock after this many idle minutes. */
+	idleMinutes?: number;
 	onLock: () => void;
 	onSignedOut: () => void;
 }) {
 	const { token, lockEnabled, onLock, onSignedOut } = opts;
+	const idleMs = (opts.idleMinutes ?? DEFAULT_IDLE_MINUTES) * 60_000;
 	// Set the moment a lock starts — the secret vault and dialogs clear on
 	// it right away.
 	const [locking, setLocking] = useState(false);
@@ -126,12 +132,9 @@ export function useAppLock(opts: {
 	useEffect(() => {
 		if (!token) return;
 		const activity = trackActivity();
-		let lastBeat = Date.now() - 1;
 
 		const beat = setInterval(() => {
-			const last = activity.lastActivity();
-			if (!heartbeatDue(last, lastBeat)) return;
-			lastBeat = Date.now();
+			if (!heartbeatDue(Date.now(), activity.lastActivity(), idleMs)) return;
 			sendLockHeartbeat(token).catch((err: unknown) => {
 				if (!(err instanceof ApiError)) return;
 				// 423: the server already considers this session locked.
@@ -144,7 +147,7 @@ export function useAppLock(opts: {
 		// back, since background timers are throttled.
 		const checkIdle = () => {
 			if (!lockEnabled) return;
-			if (isIdle(Date.now(), activity.lastActivity(), IDLE_LOCK_MS)) {
+			if (isIdle(Date.now(), activity.lastActivity(), idleMs)) {
 				lockNow();
 			}
 		};
@@ -160,7 +163,7 @@ export function useAppLock(opts: {
 			document.removeEventListener("visibilitychange", onVisibilityChange);
 			activity.stop();
 		};
-	}, [token, lockEnabled, lockNow]);
+	}, [token, lockEnabled, idleMs, lockNow]);
 
 	return { locking, lockNow };
 }

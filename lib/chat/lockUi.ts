@@ -1,20 +1,64 @@
-// Pure helpers behind the PIN boxes and the /lock page — kept free of
-// React and the DOM so `bun test` can cover them directly.
+// Pure helpers behind the passcode boxes and the /lock page — kept free
+// of React and the DOM so `bun test` can cover them directly.
 
-export const PIN_LENGTH = 4;
+/** App Lock passcode: any characters, 4–32 Unicode code points. */
+export const PASSCODE_MIN = 4;
+export const PASSCODE_MAX = 32;
+
+/** Auto-lock idle time, whole minutes (server accepts 1–300). */
+export const IDLE_MINUTES_MIN = 1;
+export const IDLE_MINUTES_MAX = 300;
+
+// Control characters (newlines, tabs, NUL, …) can't be typed into a
+// single-line field anyway and only sneak in via paste.
+const CONTROL_CHARS = /\p{Cc}/gu;
 
 /**
- * What the PIN holds after the hidden input reports `raw`: digits only,
- * capped at PIN_LENGTH. Covers typing (one more digit), Backspace (one
- * fewer) and paste (`"12 34"`, `"1-2-3-4-5"` fill the boxes from the left).
+ * What the passcode holds after the field reports `raw` (typing,
+ * Backspace, paste): control characters dropped, clamped to PASSCODE_MAX
+ * code points (so an emoji counts once and is never cut in half).
  */
-export function sanitizePin(raw: string): string {
-	return raw.replace(/\D/g, "").slice(0, PIN_LENGTH);
+export function sanitizePasscode(raw: string): string {
+	return Array.from(raw.replace(CONTROL_CHARS, ""))
+		.slice(0, PASSCODE_MAX)
+		.join("");
 }
 
-/** Index of the box that shows the caret: the first empty one. */
-export function activePinIndex(pin: string): number {
-	return Math.min(pin.length, PIN_LENGTH - 1);
+/** Length in Unicode code points — the unit the server counts too. */
+export function passcodeLength(passcode: string): number {
+	return Array.from(passcode).length;
+}
+
+export function canSubmitPasscode(passcode: string): boolean {
+	return passcodeLength(passcode) >= PASSCODE_MIN;
+}
+
+/**
+ * Box edge in px for a row of `boxes` boxes (typed characters + the
+ * empty caret box): full size for short passcodes, smaller as it grows so
+ * up to 32 stay on one or two centered lines.
+ */
+export function passcodeBoxSize(boxes: number): number {
+	if (boxes <= 6) return 44;
+	if (boxes <= 9) return 36;
+	if (boxes <= 14) return 28;
+	if (boxes <= 22) return 22;
+	return 18;
+}
+
+/** Screen-reader progress line for the passcode field. */
+export function passcodeProgressLabel(passcode: string): string {
+	const count = passcodeLength(passcode);
+	return `${count} ${count === 1 ? "character" : "characters"} entered`;
+}
+
+/** Whole minutes within the server's allowed auto-lock range. */
+export function clampIdleMinutes(value: number): number {
+	if (!Number.isFinite(value)) return IDLE_MINUTES_MIN;
+	return Math.min(
+		IDLE_MINUTES_MAX,
+		Math.max(IDLE_MINUTES_MIN, Math.round(value)),
+	);
 }
 
 /** `HH:MM`, 24-hour, zero-padded — the lock page's big clock. */
@@ -46,39 +90,6 @@ export function initialsFor(name: string): string {
 	return `${words[0][0]}${words[1][0]}`.toUpperCase();
 }
 
-/**
- * What the PIN field holds after the browser reports `raw` (typing,
- * Backspace, autofill): digits only, capped at PIN_LENGTH. `complete` is
- * true only on the change that fills the last box, so it fires once.
- */
-export function nextPinState(
-	previous: string,
-	raw: string,
-): { pin: string; complete: boolean } {
-	const pin = sanitizePin(raw);
-	return {
-		pin,
-		complete: pin.length === PIN_LENGTH && previous.length !== PIN_LENGTH,
-	};
-}
-
-/**
- * A paste replaces the whole PIN (never appends to what is there), so
- * pasting "5678" over "12" gives "5678", and "12 34" gives "1234".
- */
-export function pinFromPaste(clipboard: string): {
-	pin: string;
-	complete: boolean;
-} {
-	const pin = sanitizePin(clipboard);
-	return { pin, complete: pin.length === PIN_LENGTH };
-}
-
-/** Screen-reader progress line for the PIN field. */
-export function pinProgressLabel(pin: string): string {
-	return `${pin.length} of ${PIN_LENGTH} digits entered`;
-}
-
 /** Parses the shared last-activity timestamp; 0 when missing or junk. */
 export function parseActivityStamp(raw: string | null): number {
 	const value = raw === null ? Number.NaN : Number(raw);
@@ -93,7 +104,16 @@ export function isIdle(now: number, lastActivity: number, idleMs: number) {
 	return now - lastActivity >= idleMs;
 }
 
-/** A heartbeat is due when some tab was active since the previous beat. */
-export function heartbeatDue(lastActivity: number, lastBeat: number) {
-	return lastActivity > lastBeat;
+/**
+ * Keep the server's short (90 s) unlock window topped up for as long as
+ * the client still considers the user present — i.e. some tab was active
+ * within the chosen auto-lock window. Past it, beats stop and the server
+ * lets the session lapse on its own.
+ */
+export function heartbeatDue(
+	now: number,
+	lastActivity: number,
+	idleMs: number,
+) {
+	return now - lastActivity < idleMs;
 }

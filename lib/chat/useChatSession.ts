@@ -387,12 +387,15 @@ export function useChatSession(
 		bio: string | null;
 		avatarUrl: string | null;
 		lockEnabled: boolean | null;
+		/** App Lock auto-lock, idle minutes (1–300). */
+		lockIdleMinutes: number;
 		email: string | null;
 	}>({
 		handle: null,
 		bio: null,
 		avatarUrl: null,
 		lockEnabled: null,
+		lockIdleMinutes: 1,
 		email: null,
 	});
 
@@ -594,6 +597,7 @@ export function useChatSession(
 				bio: me.bio,
 				avatarUrl: me.avatarUrl,
 				lockEnabled: me.lockEnabled,
+				lockIdleMinutes: me.lockIdleMinutes,
 				email: me.email,
 			});
 		} catch {
@@ -1454,6 +1458,7 @@ export function useChatSession(
 			bio: null,
 			avatarUrl: null,
 			lockEnabled: null,
+			lockIdleMinutes: 1,
 			email: null,
 		});
 		loadedChatsRef.current.clear();

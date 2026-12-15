@@ -1,42 +1,72 @@
 import { describe, expect, test } from "bun:test";
 import {
-	activePinIndex,
+	canSubmitPasscode,
+	clampIdleMinutes,
 	formatClock,
 	heartbeatDue,
 	initialsFor,
 	isIdle,
 	msUntilNextMinute,
-	nextPinState,
+	PASSCODE_MAX,
 	parseActivityStamp,
-	pinFromPaste,
-	pinProgressLabel,
-	sanitizePin,
+	passcodeBoxSize,
+	passcodeLength,
+	passcodeProgressLabel,
+	sanitizePasscode,
 	secondsLeft,
 } from "./lockUi";
 
-describe("sanitizePin", () => {
-	test("keeps digits only", () => {
-		expect(sanitizePin("1a2b")).toBe("12");
+describe("sanitizePasscode", () => {
+	test("keeps any printable characters, letters and spaces included", () => {
+		expect(sanitizePasscode("aB 3!é")).toBe("aB 3!é");
 	});
-	test("caps at four digits", () => {
-		expect(sanitizePin("123456")).toBe("1234");
+	test("strips control characters", () => {
+		expect(sanitizePasscode("ab\ncd\t\u0000e")).toBe("abcde");
 	});
-	test("a pasted PIN with separators fills all boxes", () => {
-		expect(sanitizePin(" 12-34 ")).toBe("1234");
-	});
-	test("empty input stays empty", () => {
-		expect(sanitizePin("")).toBe("");
-		expect(sanitizePin("abc")).toBe("");
+	test("clamps to 32 code points, not UTF-16 units", () => {
+		const long = "x".repeat(40);
+		expect(sanitizePasscode(long)).toBe("x".repeat(PASSCODE_MAX));
+		const emoji = "😀".repeat(40);
+		expect(passcodeLength(sanitizePasscode(emoji))).toBe(32);
+		expect(sanitizePasscode(emoji)).toBe("😀".repeat(32));
 	});
 });
 
-describe("activePinIndex", () => {
-	test("points at the first empty box", () => {
-		expect(activePinIndex("")).toBe(0);
-		expect(activePinIndex("12")).toBe(2);
+describe("passcodeLength / canSubmitPasscode", () => {
+	test("counts code points", () => {
+		expect(passcodeLength("😀😀")).toBe(2);
 	});
-	test("stays on the last box once full", () => {
-		expect(activePinIndex("1234")).toBe(3);
+	test("needs at least 4 characters", () => {
+		expect(canSubmitPasscode("abc")).toBe(false);
+		expect(canSubmitPasscode("abcd")).toBe(true);
+		expect(canSubmitPasscode("😀😀😀😀")).toBe(true);
+	});
+});
+
+describe("passcodeBoxSize", () => {
+	test("shrinks as the row grows, never below the floor", () => {
+		const sizes = [1, 8, 12, 20, 33].map(passcodeBoxSize);
+		for (let i = 1; i < sizes.length; i++) {
+			expect(sizes[i] <= sizes[i - 1]).toBe(true);
+		}
+		expect(passcodeBoxSize(1)).toBe(44);
+		expect(passcodeBoxSize(33) >= 18).toBe(true);
+	});
+});
+
+describe("passcodeProgressLabel", () => {
+	test("announces the count", () => {
+		expect(passcodeProgressLabel("ab")).toBe("2 characters entered");
+		expect(passcodeProgressLabel("a")).toBe("1 character entered");
+	});
+});
+
+describe("clampIdleMinutes", () => {
+	test("keeps 1–300 whole minutes", () => {
+		expect(clampIdleMinutes(0)).toBe(1);
+		expect(clampIdleMinutes(301)).toBe(300);
+		expect(clampIdleMinutes(4.6)).toBe(5);
+		expect(clampIdleMinutes(Number.NaN)).toBe(1);
 	});
 });
 
@@ -76,38 +106,6 @@ describe("initialsFor", () => {
 	});
 });
 
-describe("nextPinState", () => {
-	test("typing the fourth digit completes once", () => {
-		expect(nextPinState("123", "1234")).toEqual({
-			pin: "1234",
-			complete: true,
-		});
-		expect(nextPinState("1234", "12345")).toEqual({
-			pin: "1234",
-			complete: false,
-		});
-	});
-	test("Backspace shortens without completing", () => {
-		expect(nextPinState("123", "12")).toEqual({ pin: "12", complete: false });
-	});
-});
-
-describe("pinFromPaste", () => {
-	test("replaces, never appends", () => {
-		expect(pinFromPaste("5678")).toEqual({ pin: "5678", complete: true });
-	});
-	test("separators are dropped before capping", () => {
-		expect(pinFromPaste("12 34")).toEqual({ pin: "1234", complete: true });
-		expect(pinFromPaste("1-2")).toEqual({ pin: "12", complete: false });
-	});
-});
-
-describe("pinProgressLabel", () => {
-	test("announces how many digits are in", () => {
-		expect(pinProgressLabel("12")).toBe("2 of 4 digits entered");
-	});
-});
-
 describe("shared idle / heartbeat", () => {
 	test("parseActivityStamp tolerates junk", () => {
 		expect(parseActivityStamp(null)).toBe(0);
@@ -118,8 +116,10 @@ describe("shared idle / heartbeat", () => {
 		expect(isIdle(100_000, 50_000, 60_000)).toBe(false);
 		expect(isIdle(110_000, 50_000, 60_000)).toBe(true);
 	});
-	test("heartbeat only after activity since the last beat", () => {
-		expect(heartbeatDue(2_000, 1_000)).toBe(true);
-		expect(heartbeatDue(1_000, 1_000)).toBe(false);
+	test("heartbeat keeps going while activity is within the idle window", () => {
+		// 5-minute auto-lock, last activity 3 minutes ago: still beating.
+		expect(heartbeatDue(200_000, 20_000, 300_000)).toBe(true);
+		// Past the window: stop, the server lets the session lapse.
+		expect(heartbeatDue(400_000, 20_000, 300_000)).toBe(false);
 	});
 });

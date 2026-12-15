@@ -23,7 +23,7 @@ export function pause(ms: number): Promise<void> {
 /** Copy for a failed passcode / password check. */
 export function describeLockOutcome(
 	outcome: Exclude<LockOutcome, { ok: true }>,
-	what = "PIN",
+	what = "passcode",
 ): string {
 	if (outcome.reason === "wrong_passcode") {
 		const left = outcome.attemptsRemaining;
@@ -68,7 +68,7 @@ export function LockBadge({ icon }: { icon?: ReactNode }) {
 }
 
 /**
- * One "enter 4 digits" step: badge, title, one-line hint, the PIN boxes
+ * One "enter a passcode" step: badge, title, one-line hint, the boxes
  * and an error line. Give each step its own `key` so it remounts — that
  * resets the boxes and plays the step's slide-in.
  */
@@ -80,7 +80,8 @@ export function PinStep({
 	success = false,
 	busy,
 	lockedUntil = null,
-	onComplete,
+	submitLabel = "Continue",
+	onSubmit,
 }: {
 	title: string;
 	desc: string;
@@ -91,7 +92,8 @@ export function PinStep({
 	busy: boolean;
 	/** While a lockout runs: countdown instead of the error, boxes disabled. */
 	lockedUntil?: number | null;
-	onComplete: (pin: string) => void;
+	submitLabel?: string;
+	onSubmit: (passcode: string) => void;
 }) {
 	const lockout = useLockoutSeconds(lockedUntil);
 	return (
@@ -104,11 +106,10 @@ export function PinStep({
 				error={errorKey}
 				success={success}
 				disabled={busy || success || lockout > 0}
-				onComplete={onComplete}
+				submitLabel={submitLabel}
+				onSubmit={onSubmit}
+				message={lockout > 0 ? lockoutMessage(lockout) : (error ?? "")}
 			/>
-			<p className="lock-step-error" role="alert">
-				{lockout > 0 ? lockoutMessage(lockout) : (error ?? "")}
-			</p>
 		</div>
 	);
 }
@@ -116,8 +117,8 @@ export function PinStep({
 type ForgotStep = "account" | "new" | "confirm";
 
 /**
- * Forgot PIN: account username + password stand in for the old PIN, then
- * New PIN → Confirm, then `POST /security/lock/reset-with-password`.
+ * Forgot passcode: account username + password stand in for the old
+ * passcode, then New → Repeat, then `POST /security/lock/reset-with-password`.
  * Shared by the Settings dialog and the /lock page.
  */
 export function ForgotPinFlow({
@@ -167,7 +168,7 @@ export function ForgotPinFlow({
 		if (confirmPin !== newPin) {
 			setNewPin("");
 			setStep("new");
-			fail("PINs don't match — enter the new PIN again.");
+			fail("Passcodes don't match — enter the new passcode again.");
 			return;
 		}
 		setBusy(true);
@@ -232,9 +233,9 @@ export function ForgotPinFlow({
 				}}
 			>
 				<LockBadge icon={<KeyRound size={22} strokeWidth={2.2} />} />
-				<h2 className="pin-dialog-title">Forgot PIN?</h2>
+				<h2 className="pin-dialog-title">Forgot passcode?</h2>
 				<p className="pin-dialog-desc">
-					Sign in with your account to set a new PIN.
+					Sign in with your account to set a new passcode.
 				</p>
 				<div className="auth-field">
 					<label htmlFor="lock-forgot-username">Username</label>
@@ -285,24 +286,25 @@ export function ForgotPinFlow({
 			{step === "new" ? (
 				<PinStep
 					key="new"
-					title="New PIN"
-					desc="Enter a new PIN"
+					title="New passcode"
+					desc="Enter a new passcode"
 					error={error}
 					errorKey={errorKey}
 					success={success}
 					busy={busy}
-					onComplete={(pin) => void acceptNew(pin)}
+					onSubmit={(pin) => void acceptNew(pin)}
 				/>
 			) : (
 				<PinStep
 					key="confirm"
-					title="Confirm PIN"
-					desc="Repeat the PIN"
+					title="Repeat passcode"
+					desc="Enter the new passcode again"
 					error={error}
 					errorKey={errorKey}
 					success={success}
 					busy={busy}
-					onComplete={(pin) => void submit(pin)}
+					submitLabel="Save"
+					onSubmit={(pin) => void submit(pin)}
 				/>
 			)}
 			<div className="pin-dialog-actions lock-single-action">

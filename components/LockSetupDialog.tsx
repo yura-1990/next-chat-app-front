@@ -1,6 +1,14 @@
 "use client";
 
-import { ArrowLeft, KeyRound, Lock, LockOpen, ShieldCheck } from "lucide-react";
+import {
+	ArrowLeft,
+	KeyRound,
+	Lock,
+	LockOpen,
+	Minus,
+	Plus,
+	ShieldCheck,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import {
 	describeLockOutcome,
@@ -15,13 +23,21 @@ import {
 	ApiError,
 	disableLock,
 	type LockOutcome,
+	setLockIdleMinutes,
 	setupLock,
 	verifyLock,
 } from "@/lib/chat/lock";
+import {
+	clampIdleMinutes,
+	IDLE_MINUTES_MAX,
+	IDLE_MINUTES_MIN,
+} from "@/lib/chat/lockUi";
 
 type Props = {
 	token: string;
 	lockEnabled: boolean;
+	/** Current auto-lock time, idle minutes. */
+	idleMinutes: number;
 	onChanged: (lockEnabled: boolean) => void;
 	onForceLogout: () => void;
 	onClose: () => void;
@@ -30,7 +46,7 @@ type Props = {
 /**
  * Where the dialog is. `info` is the landing screen; the rest are the
  * steps of one flow:
- * - setup:  new → confirm
+ * - setup:  new → repeat
  * - change: current (checked with /verify right away) → new → confirm
  * - off:    current (checked with /verify) → turned off
  * - forgot: handled by ForgotPinFlow (account → new → confirm)
@@ -41,6 +57,7 @@ type Step = "info" | "current" | "new" | "confirm";
 export function LockSetupDialog({
 	token,
 	lockEnabled,
+	idleMinutes,
 	onChanged,
 	onForceLogout,
 	onClose,
@@ -97,7 +114,7 @@ export function LockSetupDialog({
 		setStep(backTo);
 	}
 
-	// A failed current-PIN check from this dialog counts against the same
+	// A failed current-passcode check from this dialog counts against the same
 	// attempt limit as the lock page; `force_logout` signs out here too.
 	function handleFailure(outcome: Exclude<LockOutcome, { ok: true }>) {
 		if (outcome.reason === "force_logout") {
@@ -141,8 +158,8 @@ export function LockSetupDialog({
 		}
 	}
 
-	// The current PIN is checked first (POST /verify), so a wrong one is
-	// caught here — not after the user has typed a new PIN twice.
+	// The current passcode is checked first (POST /verify), so a wrong one
+	// is caught here — not after the user has typed a new one twice.
 	function onCurrent(pin: string) {
 		void run(async () => {
 			const checked = await verifyLock(token, pin);
@@ -170,7 +187,7 @@ export function LockSetupDialog({
 	function onConfirm(pin: string) {
 		if (pin !== newPin) {
 			setNewPin("");
-			fail("PINs don't match — enter the new PIN again.", "new");
+			fail("Passcodes don't match — enter the new passcode again.", "new");
 			return;
 		}
 		void run(
@@ -200,8 +217,8 @@ export function LockSetupDialog({
 				<h2 className="pin-dialog-title">App Lock</h2>
 				<p className="pin-dialog-desc">
 					{lockEnabled
-						? "App Lock is on. Connect locks after a minute of inactivity."
-						: "Lock Connect with a 4-digit PIN."}
+						? "App Lock is on."
+						: "Lock Connect with a passcode of 4–32 characters."}
 				</p>
 				{!lockEnabled ? (
 					<ul className="lock-info-list">
@@ -212,8 +229,8 @@ export function LockSetupDialog({
 								aria-hidden="true"
 							/>
 							<span>
-								Locks after a minute of inactivity, or right away from the lock
-								button in the header.
+								Locks after a minute of inactivity (you can change that), or
+								right away from the lock button in the header.
 							</span>
 						</li>
 						<li>
@@ -223,8 +240,8 @@ export function LockSetupDialog({
 								aria-hidden="true"
 							/>
 							<span>
-								While locked, this device can't load your chats until the PIN is
-								entered.
+								While locked, the server blocks your chats on this device until
+								the passcode is entered.
 							</span>
 						</li>
 						<li>
@@ -234,21 +251,27 @@ export function LockSetupDialog({
 								aria-hidden="true"
 							/>
 							<span>
-								Forgot it? Reset it with your account username and password.
+								Forgot it? Sign in with your account password to set a new one.
 							</span>
 						</li>
 					</ul>
 				) : (
 					<div className="lock-info-actions">
+						<AutoLockRow
+							token={token}
+							idleMinutes={idleMinutes}
+							onSaved={() => onChanged(true)}
+							onForceLogout={onForceLogout}
+						/>
 						<button
 							type="button"
 							className="pin-dialog-option"
 							onClick={() => start("change")}
 						>
 							<span className="pin-dialog-option-text">
-								<span className="pin-dialog-option-title">Change PIN</span>
+								<span className="pin-dialog-option-title">Change passcode</span>
 								<span className="pin-dialog-option-sub">
-									Current PIN, then a new one
+									Current passcode, then a new one
 								</span>
 							</span>
 						</button>
@@ -260,7 +283,7 @@ export function LockSetupDialog({
 							<span className="pin-dialog-option-text">
 								<span className="pin-dialog-option-title">Turn off</span>
 								<span className="pin-dialog-option-sub">
-									Needs your current PIN
+									Needs your current passcode
 								</span>
 							</span>
 						</button>
@@ -273,7 +296,9 @@ export function LockSetupDialog({
 							}}
 						>
 							<span className="pin-dialog-option-text">
-								<span className="pin-dialog-option-title">Forgot PIN?</span>
+								<span className="pin-dialog-option-title">
+									Forgot passcode?
+								</span>
 								<span className="pin-dialog-option-sub">
 									Reset it with your username and password
 								</span>
@@ -294,7 +319,7 @@ export function LockSetupDialog({
 							onClick={() => start("setup")}
 						>
 							<Lock size={15} strokeWidth={2.4} aria-hidden="true" />
-							Set PIN
+							Set passcode
 						</button>
 					) : null}
 				</div>
@@ -307,18 +332,19 @@ export function LockSetupDialog({
 			return (
 				<PinStep
 					key="current"
-					title="Current PIN"
+					title="Current passcode"
 					desc={
 						flow === "off"
-							? "Enter your current PIN to turn App Lock off"
-							: "Enter your current PIN"
+							? "Enter your current passcode to turn App Lock off"
+							: "Enter your current passcode"
 					}
 					error={error}
 					errorKey={errorKey}
 					success={success}
 					busy={busy}
 					lockedUntil={lockedUntil}
-					onComplete={onCurrent}
+					submitLabel={flow === "off" ? "Turn off" : "Continue"}
+					onSubmit={onCurrent}
 				/>
 			);
 		}
@@ -326,14 +352,14 @@ export function LockSetupDialog({
 			return (
 				<PinStep
 					key="new"
-					title="New PIN"
-					desc="Enter a new PIN"
+					title="New passcode"
+					desc="Enter a new passcode"
 					error={error}
 					errorKey={errorKey}
 					success={success}
 					busy={busy}
 					lockedUntil={lockedUntil}
-					onComplete={(pin) => {
+					onSubmit={(pin) => {
 						setNewPin(pin);
 						void accept(() => go("confirm"));
 					}}
@@ -343,14 +369,15 @@ export function LockSetupDialog({
 		return (
 			<PinStep
 				key="confirm"
-				title="Confirm PIN"
-				desc="Repeat the PIN"
+				title="Repeat passcode"
+				desc="Enter the new passcode again"
 				error={error}
 				errorKey={errorKey}
 				success={success}
 				busy={busy}
 				lockedUntil={lockedUntil}
-				onComplete={onConfirm}
+				submitLabel="Save"
+				onSubmit={onConfirm}
 			/>
 		);
 	}
@@ -389,6 +416,124 @@ export function LockSetupDialog({
 					</>
 				)}
 			</div>
+		</div>
+	);
+}
+
+/**
+ * "Auto-lock after N min" with − / + steppers and Save
+ * (`PATCH /security/lock/settings`). A 423 (locked meanwhile) already sends
+ * the page to /lock via lockSignal.
+ */
+function AutoLockRow({
+	token,
+	idleMinutes,
+	onSaved,
+	onForceLogout,
+}: {
+	token: string;
+	idleMinutes: number;
+	onSaved: () => void;
+	onForceLogout: () => void;
+}) {
+	const [draft, setDraft] = useState(String(idleMinutes));
+	const [saved, setSaved] = useState(idleMinutes);
+	const [busy, setBusy] = useState(false);
+	const [message, setMessage] = useState<string | null>(null);
+
+	const parsed = Number(draft);
+	const valid =
+		draft.trim() !== "" &&
+		Number.isInteger(parsed) &&
+		parsed >= IDLE_MINUTES_MIN &&
+		parsed <= IDLE_MINUTES_MAX;
+
+	function step(delta: number) {
+		const base = Number.isFinite(parsed) ? parsed : saved;
+		setDraft(String(clampIdleMinutes(base + delta)));
+		setMessage(null);
+	}
+
+	async function save() {
+		if (!valid) return;
+		setBusy(true);
+		setMessage(null);
+		try {
+			await setLockIdleMinutes(token, parsed);
+			setSaved(parsed);
+			setMessage("Saved");
+			onSaved();
+		} catch (err) {
+			if (err instanceof ApiError && err.status === 401) {
+				onForceLogout();
+				return;
+			}
+			setMessage(
+				err instanceof ApiError && err.status === 400
+					? `Choose ${IDLE_MINUTES_MIN}–${IDLE_MINUTES_MAX} minutes.`
+					: GENERIC_LOCK_ERROR,
+			);
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	return (
+		<div className="lock-autolock">
+			<label className="lock-autolock-label" htmlFor="lock-autolock-minutes">
+				Auto-lock after
+			</label>
+			<div className="lock-autolock-controls">
+				<button
+					type="button"
+					className="lock-autolock-step"
+					onClick={() => step(-1)}
+					disabled={busy || (valid && parsed <= IDLE_MINUTES_MIN)}
+					aria-label="One minute less"
+				>
+					<Minus size={14} />
+				</button>
+				<input
+					id="lock-autolock-minutes"
+					className="lock-autolock-input"
+					type="number"
+					inputMode="numeric"
+					min={IDLE_MINUTES_MIN}
+					max={IDLE_MINUTES_MAX}
+					step={1}
+					value={draft}
+					onChange={(event) => {
+						setDraft(event.target.value);
+						setMessage(null);
+					}}
+					onKeyDown={(event) => {
+						if (event.key === "Enter") void save();
+					}}
+				/>
+				<span className="lock-autolock-unit">min</span>
+				<button
+					type="button"
+					className="lock-autolock-step"
+					onClick={() => step(1)}
+					disabled={busy || (valid && parsed >= IDLE_MINUTES_MAX)}
+					aria-label="One minute more"
+				>
+					<Plus size={14} />
+				</button>
+				<button
+					type="button"
+					className="lock-autolock-save"
+					onClick={() => void save()}
+					disabled={busy || !valid || parsed === saved}
+				>
+					{busy ? "Saving…" : "Save"}
+				</button>
+			</div>
+			<p className="lock-autolock-message" role="status">
+				{!valid
+					? `${IDLE_MINUTES_MIN}–${IDLE_MINUTES_MAX} minutes`
+					: (message ?? "")}
+			</p>
 		</div>
 	);
 }

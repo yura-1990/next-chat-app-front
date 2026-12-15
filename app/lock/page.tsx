@@ -67,7 +67,7 @@ type Profile = { name: string; avatarUrl: string | null };
  * App Lock v2: the lock lives on its own route, so the chat page and all
  * of its in-memory data are gone while this shows. The device session is
  * locked server-side too — only `/me` and `/security/lock/*` answer until
- * the PIN (or the account password, via "Forgot PIN?") unlocks it.
+ * the passcode (or the account password, via "Forgot passcode?") unlocks it.
  */
 export default function LockPage() {
 	const router = useRouter();
@@ -83,10 +83,10 @@ export default function LockPage() {
 	const [busy, setBusy] = useState(false);
 	const [success, setSuccess] = useState(false);
 	const [forgotOpen, setForgotOpen] = useState(false);
-	// Remounts the PIN boxes each time this route is shown again.
+	// Remounts the passcode boxes each time this route is shown again.
 	const [visit, setVisit] = useState(0);
 
-	// Unlocked (PIN or password reset): "/" must not lock again on arrival.
+	// Unlocked (passcode or password reset): "/" must not lock again on arrival.
 	const unlocked = useCallback(() => {
 		markJustUnlocked();
 		router.replace("/");
@@ -193,7 +193,7 @@ export default function LockPage() {
 			}
 			if (outcome.reason === "wrong_passcode") {
 				setAttemptsRemaining(outcome.attemptsRemaining);
-				setError("Wrong PIN");
+				setError("Wrong passcode");
 			} else {
 				setLockedUntil(Date.now() + outcome.retryAfterMs);
 			}
@@ -280,25 +280,24 @@ export default function LockPage() {
 							)}
 						</div>
 						<h1 className="lock-name">{name || " "}</h1>
-						<p className="lock-hint">Enter your PIN</p>
+						<p className="lock-hint">Enter your passcode</p>
 						<PinInput
 							key={`pin-${visit}`}
-							label="PIN"
+							label="Passcode"
 							error={errorKey}
 							success={success}
 							disabled={busy || success || lockedOut || !session}
-							onComplete={(pin) => void onPin(pin)}
+							submitLabel="Unlock"
+							message={status ?? ""}
+							onSubmit={(pin) => void onPin(pin)}
 						/>
-						<p className="lock-status" role="status">
-							{status ?? " "}
-						</p>
 						<div className="lock-links">
 							<button
 								type="button"
 								className="lock-link"
 								onClick={() => setForgotOpen(true)}
 							>
-								Forgot PIN?
+								Forgot passcode?
 							</button>
 							<button
 								type="button"
