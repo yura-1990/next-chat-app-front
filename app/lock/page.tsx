@@ -37,6 +37,7 @@ import { ApiError, getMe } from "@/lib/chat/api";
 import { lockSession, reportTamper, verifyLock } from "@/lib/chat/lock";
 import {
 	type Box,
+	createTamperConfirmer,
 	detectTamper,
 	type GlassSnapshot,
 } from "@/lib/chat/lockGuard";
@@ -297,11 +298,17 @@ export default function LockPage() {
 	useLayoutEffect(() => {
 		let stopped = false;
 		let armed = false;
+		// 3 bad checks in a row (~2–3 s) before anything happens, so a
+		// one-off reading never signs a real user out.
+		const confirm = createTamperConfirmer(3);
 		function check() {
 			if (stopped || !armed || leavingRef.current) return;
+			// A background tab isn't laid out reliably; check when visible.
+			if (document.visibilityState !== "visible") return;
 			const snapshot = measureGlass(glassRef.current, regionRef.current);
-			const kind = snapshot ? detectTamper(snapshot) : null;
+			const kind = confirm(snapshot ? detectTamper(snapshot) : null);
 			if (!kind) return;
+			console.warn("[lock] tamper detected:", kind, snapshot);
 			stopped = true;
 			leavingRef.current = true;
 			const stored = loadSession();

@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { detectTamper, type GlassSnapshot } from "./lockGuard";
+import {
+	createTamperConfirmer,
+	detectTamper,
+	type GlassSnapshot,
+} from "./lockGuard";
 
 const ok: GlassSnapshot = {
 	connected: true,
@@ -53,7 +57,31 @@ describe("detectTamper", () => {
 			"glass-moved",
 		);
 	});
-	test("something drawn on top of it", () => {
-		expect(detectTamper({ ...ok, covered: true })).toBe("glass-covered");
+	test("something drawn on top is NOT tamper (own dialogs, extensions)", () => {
+		expect(detectTamper({ ...ok, covered: true })).toBe(null);
+	});
+});
+
+describe("createTamperConfirmer", () => {
+	test("a one-off bad reading never fires", () => {
+		const confirm = createTamperConfirmer(3);
+		expect(confirm("style-changed")).toBe(null);
+		expect(confirm(null)).toBe(null);
+		expect(confirm("style-changed")).toBe(null);
+		expect(confirm(null)).toBe(null);
+	});
+	test("fires only after the same kind 3 checks in a row", () => {
+		const confirm = createTamperConfirmer(3);
+		expect(confirm("glass-removed")).toBe(null);
+		expect(confirm("glass-removed")).toBe(null);
+		expect(confirm("glass-removed")).toBe("glass-removed");
+	});
+	test("a different kind restarts the count", () => {
+		const confirm = createTamperConfirmer(3);
+		expect(confirm("glass-hidden")).toBe(null);
+		expect(confirm("glass-hidden")).toBe(null);
+		expect(confirm("style-changed")).toBe(null);
+		expect(confirm("style-changed")).toBe(null);
+		expect(confirm("style-changed")).toBe("style-changed");
 	});
 });

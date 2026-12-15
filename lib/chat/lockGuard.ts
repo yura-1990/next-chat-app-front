@@ -62,6 +62,32 @@ export function detectTamper(s: GlassSnapshot): TamperKind | null {
 		centreX <= viewport.width &&
 		centreY <= viewport.height;
 	if (!sameSize || !samePlace || !onScreen) return "glass-moved";
-	if (s.covered) return "glass-covered";
+	// `covered` is measured but never counts: the app's own dialogs (Forgot
+	// passcode, portals) and browser extensions draw over the centre too,
+	// and that signed real users out. Removing / hiding / un-blurring /
+	// moving the glass still does.
 	return null;
+}
+
+/**
+ * Debounces `detectTamper`: returns the kind only once the same kind was
+ * seen `needed` checks in a row (≈ that many seconds at one check a
+ * second). A single odd reading — a route switch, styles reloading, a tab
+ * waking up — resets as soon as the next check is clean.
+ */
+export function createTamperConfirmer(
+	needed: number,
+): (kind: TamperKind | null) => TamperKind | null {
+	let last: TamperKind | null = null;
+	let streak = 0;
+	return (kind) => {
+		if (!kind) {
+			last = null;
+			streak = 0;
+			return null;
+		}
+		streak = kind === last ? streak + 1 : 1;
+		last = kind;
+		return streak >= needed ? kind : null;
+	};
 }
