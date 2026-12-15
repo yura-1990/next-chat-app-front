@@ -1,37 +1,31 @@
 "use client";
 
-import {
-	ArrowLeft,
-	KeyRound,
-	Lock,
-	LockOpen,
-	Minus,
-	Plus,
-	ShieldCheck,
-} from "lucide-react";
-import { useEffect, useState } from "react";
+import { ArrowLeft, Lock, Minus, Plus } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
 	describeLockError,
 	describeLockOutcome,
-	ForgotPinFlow,
+	ForgotAccountStep,
 	GENERIC_LOCK_ERROR,
 	LockBadge,
-	PIN_SUCCESS_MS,
-	PinStep,
-	pause,
+	lockoutMessage,
+	useLockoutSeconds,
 } from "@/components/LockPinSteps";
+import { MaskedPasscodeField } from "@/components/MaskedPasscodeField";
 import {
 	ApiError,
 	disableLock,
-	type LockOutcome,
+	resetLockWithPassword,
 	setLockIdleMinutes,
 	setupLock,
-	verifyLock,
 } from "@/lib/chat/lock";
 import {
+	canSubmitPasscode,
 	clampIdleMinutes,
+	describeInvalidPasscode,
 	IDLE_MINUTES_MAX,
 	IDLE_MINUTES_MIN,
+	validatePasscodePair,
 } from "@/lib/chat/lockUi";
 
 type Props = {
@@ -45,15 +39,15 @@ type Props = {
 };
 
 /**
- * Where the dialog is. `info` is the landing screen; the rest are the
- * steps of one flow:
- * - setup:  new → repeat
- * - change: current (checked with /verify right away) → new → confirm
- * - off:    current (checked with /verify) → turned off
- * - forgot: handled by ForgotPinFlow (account → new → confirm)
+ * Which screen the dialog shows:
+ * - `set`:      Passcode + Repeat passcode on one screen → POST setup
+ *               (lock off), or → POST reset-with-password (after Forgot)
+ * - `autolock`: right after turning the lock on — the auto-lock timer
+ * - `on`:       App Lock switch (on) + auto-lock row
+ * - `off`:      switch flipped off — current passcode → POST disable
+ * - `forgot`:   username + password, then `set` in reset mode
  */
-type Flow = "setup" | "change" | "off" | "forgot";
-type Step = "info" | "current" | "new" | "confirm";
+type View = "set" | "autolock" | "on" | "off" | "forgot";
 
 export function LockSetupDialog({
 	token,
@@ -63,15 +57,19 @@ export function LockSetupDialog({
 	onForceLogout,
 	onClose,
 }: Props) {
-	const [flow, setFlow] = useState<Flow | null>(null);
-	const [step, setStep] = useState<Step>("info");
-	const [currentPin, setCurrentPin] = useState("");
-	const [newPin, setNewPin] = useState("");
-	const [error, setError] = useState<string | null>(null);
-	const [errorKey, setErrorKey] = useState(0);
-	const [busy, setBusy] = useState(false);
-	const [success, setSuccess] = useState(false);
-	const [lockedUntil, setLockedUntil] = useState<number | null>(null);
+	const [view, setView] = useState<View>(lockEnabled ? "on" : "set");
+	// Account credentials from the Forgot step, sent with the new passcode.
+	const [credentials, setCredentials] = useState<{
+		username: string;
+		password: string;
+	} | null>(null);
+	// The off → set transition after a disable shows this note.
+	const [justTurnedOff, setJustTurnedOff] = useState(false);
+	// Why the reset sent the user back to the username + password step.
+	const [forgotNotice, setForgotNotice] = useState<{
+		message: string | null;
+		lockedUntil: number | null;
+	} | null>(null);
 
 	useEffect(() => {
 		function onKeyDown(event: KeyboardEvent) {
@@ -81,299 +79,169 @@ export function LockSetupDialog({
 		return () => window.removeEventListener("keydown", onKeyDown);
 	}, [onClose]);
 
-	function go(nextStep: Step) {
-		setError(null);
-		setErrorKey(0);
-		setSuccess(false);
-		setStep(nextStep);
-	}
-
-	/** Boxes flash green, then the flow moves on. */
-	async function accept(then: () => void) {
-		setSuccess(true);
-		await pause(PIN_SUCCESS_MS);
-		then();
-	}
-
-	function start(nextFlow: Flow) {
-		setFlow(nextFlow);
-		setCurrentPin("");
-		setNewPin("");
-		go(nextFlow === "setup" ? "new" : "current");
-	}
-
-	function backToInfo() {
-		setFlow(null);
-		setCurrentPin("");
-		setNewPin("");
-		go("info");
-	}
-
-	function fail(message: string, backTo: Step) {
-		setError(message);
-		setErrorKey((key) => key + 1);
-		setStep(backTo);
-	}
-
-	// A failed current-passcode check from this dialog counts against the same
-	// attempt limit as the lock page; `force_logout` signs out here too.
-	function handleFailure(outcome: Exclude<LockOutcome, { ok: true }>) {
-		if (outcome.reason === "force_logout") {
-			onForceLogout();
-			return;
-		}
-		setCurrentPin("");
-		setNewPin("");
-		const backTo = flow === "setup" ? "new" : "current";
-		if (outcome.reason === "locked_out") {
-			// Countdown in the step; the boxes stay disabled until it ends.
-			setLockedUntil(Date.now() + outcome.retryAfterMs);
-			setError(null);
-			setErrorKey((key) => key + 1);
-			setStep(backTo);
-			return;
-		}
-		fail(describeLockOutcome(outcome), backTo);
-	}
-
-	async function run(action: () => Promise<void>, onErrorStep: Step) {
-		setBusy(true);
-		setError(null);
-		try {
-			await action();
-		} catch (err) {
-			if (err instanceof ApiError && err.status === 401) {
-				// The device session is gone server-side — sign in again.
-				onForceLogout();
-				return;
-			}
-			// (A 423 — locked meanwhile — already sent the page to /lock.)
-			fail(describeLockError(err), onErrorStep);
-		} finally {
-			setBusy(false);
-		}
-	}
-
-	// The current passcode is checked first (POST /verify), so a wrong one
-	// is caught here — not after the user has typed a new one twice.
-	function onCurrent(pin: string) {
-		void run(async () => {
-			const checked = await verifyLock(token, pin);
-			if (!checked.ok) {
-				handleFailure(checked);
-				return;
-			}
-			if (flow === "off") {
-				const outcome = await disableLock(token, pin);
-				if (!outcome.ok) {
-					handleFailure(outcome);
-					return;
-				}
-				await accept(() => {
-					onChanged(false);
-					onClose();
-				});
-				return;
-			}
-			setCurrentPin(pin);
-			await accept(() => go("new"));
-		}, "current");
-	}
-
-	function onConfirm(pin: string) {
-		if (pin !== newPin) {
-			setNewPin("");
-			fail("Passcodes don't match — enter the new passcode again.", "new");
-			return;
-		}
-		void run(
-			async () => {
-				const outcome = await setupLock(
-					token,
-					newPin,
-					flow === "change" ? currentPin : undefined,
-				);
-				if (!outcome.ok) {
-					handleFailure(outcome);
-					return;
-				}
-				await accept(() => {
+	let body: ReactNode;
+	if (view === "set") {
+		body = (
+			<SetPasscodeScreen
+				key={credentials ? "reset" : "setup"}
+				mode={credentials ? "reset" : "setup"}
+				note={justTurnedOff ? "App Lock is off." : null}
+				onSubmit={async (passcode) => {
+					if (credentials) {
+						const outcome = await resetLockWithPassword(
+							token,
+							credentials.username,
+							credentials.password,
+							passcode,
+						);
+						if (!outcome.ok) {
+							if (outcome.reason === "force_logout") {
+								onForceLogout();
+								return { done: true };
+							}
+							// Wrong username/password or lockout: back to that step.
+							setForgotNotice(
+								outcome.reason === "locked_out"
+									? {
+											message: null,
+											lockedUntil: Date.now() + outcome.retryAfterMs,
+										}
+									: {
+											message: describeLockOutcome(
+												outcome,
+												"username or password",
+											),
+											lockedUntil: null,
+										},
+							);
+							setView("forgot");
+							return { done: true };
+						}
+						setCredentials(null);
+						onChanged(true);
+						setView("on");
+						return { done: true };
+					}
+					const outcome = await setupLock(token, passcode);
+					if (!outcome.ok) {
+						if (outcome.reason === "force_logout") {
+							onForceLogout();
+							return { done: true };
+						}
+						return { error: describeLockOutcome(outcome) };
+					}
 					onChanged(true);
-					onClose();
-				});
-			},
-			flow === "change" ? "current" : "new",
+					setView("autolock");
+					return { done: true };
+				}}
+				onForceLogout={onForceLogout}
+				onBack={
+					credentials
+						? () => {
+								setCredentials(null);
+								setView("on");
+							}
+						: undefined
+				}
+				onCancel={onClose}
+			/>
 		);
-	}
-
-	function renderInfo() {
-		return (
-			<div className="lock-step" key="info">
+	} else if (view === "autolock") {
+		body = (
+			<div className="lock-step" key="autolock">
 				<LockBadge />
-				<h2 className="pin-dialog-title">App Lock</h2>
+				<h2 className="pin-dialog-title">App Lock is on</h2>
 				<p className="pin-dialog-desc">
-					{lockEnabled
-						? "App Lock is on."
-						: "Lock Connect with a passcode of 4–32 characters."}
+					Choose when Connect locks itself while you're away.
 				</p>
-				{!lockEnabled ? (
-					<ul className="lock-info-list">
-						<li>
-							<ShieldCheck
-								size={16}
-								className="lock-info-icon"
-								aria-hidden="true"
-							/>
-							<span>
-								Locks after a minute of inactivity (you can change that), or
-								right away from the lock button in the header.
-							</span>
-						</li>
-						<li>
-							<LockOpen
-								size={16}
-								className="lock-info-icon"
-								aria-hidden="true"
-							/>
-							<span>
-								While locked, the server blocks your chats on this device until
-								the passcode is entered.
-							</span>
-						</li>
-						<li>
-							<KeyRound
-								size={16}
-								className="lock-info-icon"
-								aria-hidden="true"
-							/>
-							<span>
-								Forgot it? Sign in with your account password to set a new one.
-							</span>
-						</li>
-					</ul>
-				) : (
-					<div className="lock-info-actions">
-						<AutoLockRow
-							token={token}
-							idleMinutes={idleMinutes}
-							onSaved={() => onChanged(true)}
-							onForceLogout={onForceLogout}
-						/>
-						<button
-							type="button"
-							className="pin-dialog-option"
-							onClick={() => start("change")}
-						>
-							<span className="pin-dialog-option-text">
-								<span className="pin-dialog-option-title">Change passcode</span>
-								<span className="pin-dialog-option-sub">
-									Current passcode, then a new one
-								</span>
-							</span>
-						</button>
-						<button
-							type="button"
-							className="pin-dialog-option"
-							onClick={() => start("off")}
-						>
-							<span className="pin-dialog-option-text">
-								<span className="pin-dialog-option-title">Turn off</span>
-								<span className="pin-dialog-option-sub">
-									Needs your current passcode
-								</span>
-							</span>
-						</button>
-						<button
-							type="button"
-							className="pin-dialog-option"
-							onClick={() => {
-								setFlow("forgot");
-								go("info");
-							}}
-						>
-							<span className="pin-dialog-option-text">
-								<span className="pin-dialog-option-title">
-									Forgot passcode?
-								</span>
-								<span className="pin-dialog-option-sub">
-									Reset it with your username and password
-								</span>
-							</span>
-						</button>
-					</div>
-				)}
-				<div
-					className={`pin-dialog-actions${lockEnabled ? " lock-single-action" : ""}`}
-				>
-					<button type="button" className="pin-dialog-cancel" onClick={onClose}>
-						{lockEnabled ? "Close" : "Cancel"}
+				<AutoLockRow
+					token={token}
+					idleMinutes={idleMinutes}
+					onSaved={() => onChanged(true)}
+					onForceLogout={onForceLogout}
+				/>
+				<div className="pin-dialog-actions lock-single-action">
+					<button
+						type="button"
+						className="pin-dialog-confirm"
+						onClick={onClose}
+					>
+						Done
 					</button>
-					{!lockEnabled ? (
-						<button
-							type="button"
-							className="pin-dialog-confirm"
-							onClick={() => start("setup")}
-						>
-							<Lock size={15} strokeWidth={2.4} aria-hidden="true" />
-							Set passcode
-						</button>
-					) : null}
 				</div>
 			</div>
 		);
-	}
-
-	function renderStep() {
-		if (step === "current") {
-			return (
-				<PinStep
-					key="current"
-					title="Current passcode"
-					desc={
-						flow === "off"
-							? "Enter your current passcode to turn App Lock off"
-							: "Enter your current passcode"
-					}
-					error={error}
-					errorKey={errorKey}
-					success={success}
-					busy={busy}
-					lockedUntil={lockedUntil}
-					submitLabel={flow === "off" ? "Turn off" : "Continue"}
-					onSubmit={onCurrent}
-				/>
-			);
-		}
-		if (step === "new") {
-			return (
-				<PinStep
-					key="new"
-					title="New passcode"
-					desc="Enter a new passcode"
-					error={error}
-					errorKey={errorKey}
-					success={success}
-					busy={busy}
-					lockedUntil={lockedUntil}
-					onSubmit={(pin) => {
-						setNewPin(pin);
-						void accept(() => go("confirm"));
-					}}
-				/>
-			);
-		}
-		return (
-			<PinStep
-				key="confirm"
-				title="Repeat passcode"
-				desc="Enter the new passcode again"
-				error={error}
-				errorKey={errorKey}
-				success={success}
-				busy={busy}
-				lockedUntil={lockedUntil}
-				submitLabel="Save"
-				onSubmit={onConfirm}
+	} else if (view === "on") {
+		body = (
+			<div className="lock-step" key="on">
+				<LockBadge />
+				<h2 className="pin-dialog-title">App Lock</h2>
+				<div className="lock-info-actions">
+					<button
+						type="button"
+						role="switch"
+						aria-checked={true}
+						className="pin-dialog-option is-on"
+						onClick={() => setView("off")}
+					>
+						<span className="pin-dialog-option-text">
+							<span className="pin-dialog-option-title">App Lock</span>
+							<span className="pin-dialog-option-sub">
+								A passcode is needed to open Connect
+							</span>
+						</span>
+						<span className="pin-dialog-switch" aria-hidden="true">
+							<span className="pin-dialog-knob" />
+						</span>
+					</button>
+					<AutoLockRow
+						token={token}
+						idleMinutes={idleMinutes}
+						onSaved={() => onChanged(true)}
+						onForceLogout={onForceLogout}
+					/>
+				</div>
+				<div className="pin-dialog-actions lock-single-action">
+					<button type="button" className="pin-dialog-cancel" onClick={onClose}>
+						Close
+					</button>
+				</div>
+			</div>
+		);
+	} else if (view === "off") {
+		body = (
+			<TurnOffScreen
+				token={token}
+				onBack={() => setView("on")}
+				onForgot={() => setView("forgot")}
+				onForceLogout={onForceLogout}
+				onDone={() => {
+					onChanged(false);
+					setJustTurnedOff(true);
+					setView("set");
+				}}
+			/>
+		);
+	} else {
+		body = (
+			<ForgotScreen
+				key={
+					forgotNotice
+						? `notice-${forgotNotice.lockedUntil ?? forgotNotice.message}`
+						: "fresh"
+				}
+				initial={credentials}
+				notice={forgotNotice}
+				onBack={() => {
+					setCredentials(null);
+					setForgotNotice(null);
+					setView("on");
+				}}
+				onContinue={(creds) => {
+					setForgotNotice(null);
+					setCredentials(creds);
+					setView("set");
+				}}
 			/>
 		);
 	}
@@ -386,33 +254,332 @@ export function LockSetupDialog({
 				aria-modal="true"
 				aria-label="App Lock"
 			>
-				{flow === "forgot" ? (
-					<ForgotPinFlow
-						token={token}
-						onDone={() => {
-							onChanged(true);
-							onClose();
-						}}
-						onForceLogout={onForceLogout}
-						onCancel={backToInfo}
-					/>
-				) : flow === null ? (
-					renderInfo()
-				) : (
-					<>
-						<button
-							type="button"
-							className="icon-button lock-dialog-back"
-							onClick={backToInfo}
-							aria-label="Back"
-						>
-							<ArrowLeft size={18} />
-						</button>
-						{renderStep()}
-					</>
-				)}
+				{body}
 			</div>
 		</div>
+	);
+}
+
+type SetResult = { done: true } | { error: string; done?: undefined };
+
+/**
+ * Passcode + Repeat passcode, both visible at once, `* * * _` fields with
+ * one eye toggle for both. Enter in the first moves to the second; Enter
+ * in the second (or the button) submits.
+ */
+function SetPasscodeScreen({
+	mode,
+	note,
+	onSubmit,
+	onForceLogout,
+	onBack,
+	onCancel,
+}: {
+	mode: "setup" | "reset";
+	note: string | null;
+	onSubmit: (passcode: string) => Promise<SetResult>;
+	onForceLogout: () => void;
+	onBack?: () => void;
+	onCancel: () => void;
+}) {
+	const [first, setFirst] = useState("");
+	const [repeat, setRepeat] = useState("");
+	const [reveal, setReveal] = useState(false);
+	const [firstError, setFirstError] = useState<string | null>(null);
+	const [repeatError, setRepeatError] = useState<string | null>(null);
+	const [firstKey, setFirstKey] = useState(0);
+	const [repeatKey, setRepeatKey] = useState(0);
+	const [busy, setBusy] = useState(false);
+	const firstRef = useRef<HTMLInputElement>(null);
+	const repeatRef = useRef<HTMLInputElement>(null);
+
+	function flagFirst(message: string) {
+		setFirstError(message);
+		setFirstKey((key) => key + 1);
+		firstRef.current?.focus();
+	}
+
+	async function submit() {
+		if (busy) return;
+		const problem = validatePasscodePair(first, repeat);
+		if (problem && "first" in problem) {
+			flagFirst(problem.first);
+			return;
+		}
+		if (problem) {
+			setRepeatError(problem.repeat);
+			setRepeatKey((key) => key + 1);
+			setRepeat("");
+			repeatRef.current?.focus();
+			return;
+		}
+		setBusy(true);
+		try {
+			const result = await onSubmit(first);
+			if (!result.done) flagFirst(result.error);
+		} catch (err) {
+			if (err instanceof ApiError && err.status === 401) {
+				onForceLogout();
+				return;
+			}
+			// 400: the server refused the passcode's shape (not counted).
+			flagFirst(describeLockError(err));
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	return (
+		<form
+			className="lock-step lock-set-form"
+			onSubmit={(event) => {
+				event.preventDefault();
+				void submit();
+			}}
+		>
+			{onBack ? (
+				<button
+					type="button"
+					className="icon-button lock-dialog-back"
+					onClick={onBack}
+					aria-label="Back"
+				>
+					<ArrowLeft size={18} />
+				</button>
+			) : null}
+			<LockBadge />
+			<h2 className="pin-dialog-title">
+				{mode === "reset" ? "New passcode" : "Set passcode"}
+			</h2>
+			<p className="pin-dialog-desc">
+				{note ? `${note} ` : ""}
+				{mode === "reset"
+					? "Choose a new passcode, 4–32 characters."
+					: "Lock Connect with a passcode of 4–32 characters."}
+			</p>
+			<label className="lock-field-label" htmlFor="lock-set-first">
+				Passcode
+			</label>
+			<MaskedPasscodeField
+				id="lock-set-first"
+				inputRef={firstRef}
+				label="Passcode"
+				value={first}
+				onChange={(value) => {
+					setFirst(value);
+					setFirstError(null);
+				}}
+				onEnter={() => {
+					if (!canSubmitPasscode(first)) {
+						flagFirst(describeInvalidPasscode());
+						return;
+					}
+					repeatRef.current?.focus();
+				}}
+				reveal={reveal}
+				onToggleReveal={() => setReveal((value) => !value)}
+				message={firstError}
+				errorKey={firstKey}
+				disabled={busy}
+				autoFocus
+			/>
+			<label className="lock-field-label" htmlFor="lock-set-repeat">
+				Repeat passcode
+			</label>
+			<MaskedPasscodeField
+				id="lock-set-repeat"
+				inputRef={repeatRef}
+				label="Repeat passcode"
+				value={repeat}
+				onChange={(value) => {
+					setRepeat(value);
+					setRepeatError(null);
+				}}
+				onEnter={() => void submit()}
+				reveal={reveal}
+				onToggleReveal={() => setReveal((value) => !value)}
+				message={repeatError}
+				errorKey={repeatKey}
+				disabled={busy}
+			/>
+			<div className="pin-dialog-actions">
+				<button
+					type="button"
+					className="pin-dialog-cancel"
+					onClick={onBack ?? onCancel}
+				>
+					{onBack ? "Back" : "Cancel"}
+				</button>
+				<button type="submit" className="pin-dialog-confirm" disabled={busy}>
+					<Lock size={15} strokeWidth={2.4} aria-hidden="true" />
+					{busy ? "Saving…" : mode === "reset" ? "Save" : "Turn on"}
+				</button>
+			</div>
+		</form>
+	);
+}
+
+/** Switch flipped off: current passcode → POST disable. */
+function TurnOffScreen({
+	token,
+	onBack,
+	onForgot,
+	onForceLogout,
+	onDone,
+}: {
+	token: string;
+	onBack: () => void;
+	onForgot: () => void;
+	onForceLogout: () => void;
+	onDone: () => void;
+}) {
+	const [value, setValue] = useState("");
+	const [reveal, setReveal] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	const [errorKey, setErrorKey] = useState(0);
+	const [busy, setBusy] = useState(false);
+	const [lockedUntil, setLockedUntil] = useState<number | null>(null);
+	const lockout = useLockoutSeconds(lockedUntil);
+	const inputRef = useRef<HTMLInputElement>(null);
+
+	function fail(message: string | null) {
+		setError(message);
+		setErrorKey((key) => key + 1);
+		setValue("");
+	}
+
+	// Back in the field once a lockout ends.
+	useEffect(() => {
+		if (lockout === 0 && lockedUntil !== null) inputRef.current?.focus();
+	}, [lockout, lockedUntil]);
+
+	async function submit() {
+		if (busy || lockout > 0) return;
+		if (!canSubmitPasscode(value)) {
+			fail(describeInvalidPasscode());
+			return;
+		}
+		setBusy(true);
+		try {
+			const outcome = await disableLock(token, value);
+			if (outcome.ok) {
+				onDone();
+				return;
+			}
+			if (outcome.reason === "force_logout") {
+				onForceLogout();
+				return;
+			}
+			if (outcome.reason === "locked_out") {
+				setLockedUntil(Date.now() + outcome.retryAfterMs);
+				fail(null);
+				return;
+			}
+			fail(describeLockOutcome(outcome));
+		} catch (err) {
+			if (err instanceof ApiError && err.status === 401) {
+				onForceLogout();
+				return;
+			}
+			fail(describeLockError(err));
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	return (
+		<form
+			className="lock-step lock-set-form"
+			onSubmit={(event) => {
+				event.preventDefault();
+				void submit();
+			}}
+		>
+			<button
+				type="button"
+				className="icon-button lock-dialog-back"
+				onClick={onBack}
+				aria-label="Back"
+			>
+				<ArrowLeft size={18} />
+			</button>
+			<LockBadge />
+			<h2 className="pin-dialog-title">Enter passcode</h2>
+			<p className="pin-dialog-desc">
+				Enter your passcode to turn App Lock off.
+			</p>
+			<MaskedPasscodeField
+				inputRef={inputRef}
+				label="Passcode"
+				value={value}
+				onChange={(next) => {
+					setValue(next);
+					setError(null);
+				}}
+				onEnter={() => void submit()}
+				reveal={reveal}
+				onToggleReveal={() => setReveal((on) => !on)}
+				message={lockout > 0 ? lockoutMessage(lockout) : error}
+				errorKey={errorKey}
+				disabled={busy || lockout > 0}
+				autoFocus
+			/>
+			<button
+				type="button"
+				className="lock-link lock-forgot-link"
+				onClick={onForgot}
+			>
+				Forgot passcode?
+			</button>
+			<div className="pin-dialog-actions">
+				<button type="button" className="pin-dialog-cancel" onClick={onBack}>
+					Cancel
+				</button>
+				<button
+					type="submit"
+					className="pin-dialog-confirm is-danger"
+					disabled={busy || lockout > 0}
+				>
+					{busy ? "Turning off…" : "Turn off"}
+				</button>
+			</div>
+		</form>
+	);
+}
+
+/** Forgot passcode, step 1: username + password (checked with the reset). */
+function ForgotScreen({
+	initial,
+	notice,
+	onBack,
+	onContinue,
+}: {
+	initial: { username: string; password: string } | null;
+	notice: { message: string | null; lockedUntil: number | null } | null;
+	onBack: () => void;
+	onContinue: (credentials: { username: string; password: string }) => void;
+}) {
+	const [username, setUsername] = useState(initial?.username ?? "");
+	const [password, setPassword] = useState("");
+	const [error, setError] = useState<string | null>(notice?.message ?? null);
+	const lockout = useLockoutSeconds(notice?.lockedUntil ?? null);
+	return (
+		<ForgotAccountStep
+			username={username}
+			password={password}
+			onUsername={setUsername}
+			onPassword={setPassword}
+			message={lockout > 0 ? lockoutMessage(lockout) : error}
+			locked={lockout > 0}
+			onCancel={onBack}
+			onContinue={() => {
+				if (!username.trim() || !password) {
+					setError("Enter your username and password.");
+					return;
+				}
+				onContinue({ username: username.trim(), password });
+			}}
+		/>
 	);
 }
 

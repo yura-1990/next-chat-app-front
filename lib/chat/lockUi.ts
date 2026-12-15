@@ -135,3 +135,28 @@ export function heartbeatDue(
 ) {
 	return now - lastActivity < idleMs;
 }
+
+/**
+ * What the `* * * _` field draws: one cell per code point — `*` while
+ * hidden, the real character when the eye is on.
+ */
+export function maskedCells(value: string, reveal: boolean): string[] {
+	const chars = Array.from(value);
+	return reveal ? chars : chars.map(() => "*");
+}
+
+export const PASSCODES_DONT_MATCH = "Passcodes don't match";
+
+/**
+ * Checks the "Passcode" + "Repeat passcode" pair. `null` = OK to send
+ * (compared exactly, no trimming); otherwise the message for the field
+ * that needs fixing.
+ */
+export function validatePasscodePair(
+	first: string,
+	repeat: string,
+): { first: string } | { repeat: string } | null {
+	if (!canSubmitPasscode(first)) return { first: describeInvalidPasscode() };
+	if (first !== repeat) return { repeat: PASSCODES_DONT_MATCH };
+	return null;
+}

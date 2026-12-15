@@ -8,6 +8,7 @@ import {
 	initialsFor,
 	isIdle,
 	isLockNotEnabledError,
+	maskedCells,
 	msUntilNextMinute,
 	PASSCODE_MAX,
 	parseActivityStamp,
@@ -16,6 +17,7 @@ import {
 	passcodeProgressLabel,
 	sanitizePasscode,
 	secondsLeft,
+	validatePasscodePair,
 } from "./lockUi";
 
 describe("sanitizePasscode", () => {
@@ -140,5 +142,39 @@ describe("400 handling", () => {
 		expect(isLockNotEnabledError("passcode must be 4-32 characters")).toBe(
 			false,
 		);
+	});
+});
+
+describe("maskedCells", () => {
+	test("one asterisk per code point when hidden", () => {
+		expect(maskedCells("ab😀", false)).toEqual(["*", "*", "*"]);
+	});
+	test("the real characters when revealed", () => {
+		expect(maskedCells("a 😀", true)).toEqual(["a", " ", "😀"]);
+	});
+	test("empty value gives no cells", () => {
+		expect(maskedCells("", false)).toEqual([]);
+	});
+});
+
+describe("validatePasscodePair", () => {
+	test("too short or only spaces flags the first field", () => {
+		expect(validatePasscodePair("abc", "abc")).toEqual({
+			first: "4–32 characters, not only spaces",
+		});
+		expect(validatePasscodePair("    ", "    ")).toEqual({
+			first: "4–32 characters, not only spaces",
+		});
+	});
+	test("a mismatch flags the repeat field", () => {
+		expect(validatePasscodePair("abcd", "abce")).toEqual({
+			repeat: "Passcodes don't match",
+		});
+	});
+	test("matching valid passcodes pass, exactly as typed", () => {
+		expect(validatePasscodePair(" ab ", " ab ")).toBe(null);
+		expect(validatePasscodePair(" ab ", "ab")).toEqual({
+			repeat: "Passcodes don't match",
+		});
 	});
 });

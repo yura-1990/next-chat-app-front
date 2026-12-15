@@ -239,65 +239,23 @@ export function ForgotPinFlow({
 
 	if (step === "account") {
 		return (
-			<form
-				key="account"
-				className="lock-step lock-forgot-form"
-				onSubmit={(event) => {
-					event.preventDefault();
-					if (lockout > 0) return;
+			<ForgotAccountStep
+				username={username}
+				password={password}
+				onUsername={setUsername}
+				onPassword={setPassword}
+				message={lockout > 0 ? lockoutMessage(lockout) : error}
+				locked={lockout > 0}
+				cancelLabel={cancelLabel}
+				onCancel={onCancel}
+				onContinue={() => {
 					if (!username.trim() || !password) {
 						fail("Enter your username and password.");
 						return;
 					}
 					go("new");
 				}}
-			>
-				<LockBadge icon={<KeyRound size={22} strokeWidth={2.2} />} />
-				<h2 className="pin-dialog-title">Forgot passcode?</h2>
-				<p className="pin-dialog-desc">
-					Sign in with your account to set a new passcode.
-				</p>
-				<div className="auth-field">
-					<label htmlFor="lock-forgot-username">Username</label>
-					<input
-						id="lock-forgot-username"
-						autoComplete="username"
-						value={username}
-						onChange={(event) => setUsername(event.target.value)}
-						// biome-ignore lint/a11y/noAutofocus: first field of a step the user just opened
-						autoFocus
-					/>
-				</div>
-				<div className="auth-field">
-					<label htmlFor="lock-forgot-password">Password</label>
-					<input
-						id="lock-forgot-password"
-						type="password"
-						autoComplete="current-password"
-						value={password}
-						onChange={(event) => setPassword(event.target.value)}
-					/>
-				</div>
-				<p className="lock-step-error" role="alert">
-					{lockout > 0 ? lockoutMessage(lockout) : (error ?? "")}
-				</p>
-				<div className="pin-dialog-actions">
-					<button
-						type="button"
-						className="pin-dialog-cancel"
-						onClick={onCancel}
-					>
-						{cancelLabel}
-					</button>
-					<button
-						type="submit"
-						className="pin-dialog-confirm"
-						disabled={lockout > 0}
-					>
-						Continue
-					</button>
-				</div>
-			</form>
+			/>
 		);
 	}
 
@@ -340,5 +298,82 @@ export function ForgotPinFlow({
 				</button>
 			</div>
 		</>
+	);
+}
+
+/**
+ * Forgot passcode, first step: the account's username + password stand
+ * in for the old passcode. Shared by ForgotPinFlow (/lock) and the
+ * Settings dialog; the caller sends them with the new passcode.
+ */
+export function ForgotAccountStep({
+	username,
+	password,
+	onUsername,
+	onPassword,
+	message,
+	locked,
+	cancelLabel = "Back",
+	onCancel,
+	onContinue,
+}: {
+	username: string;
+	password: string;
+	onUsername: (value: string) => void;
+	onPassword: (value: string) => void;
+	message: string | null;
+	/** Lockout running: Continue stays disabled. */
+	locked: boolean;
+	cancelLabel?: string;
+	onCancel: () => void;
+	onContinue: () => void;
+}) {
+	return (
+		<form
+			key="account"
+			className="lock-step lock-forgot-form"
+			onSubmit={(event) => {
+				event.preventDefault();
+				if (!locked) onContinue();
+			}}
+		>
+			<LockBadge icon={<KeyRound size={22} strokeWidth={2.2} />} />
+			<h2 className="pin-dialog-title">Forgot passcode?</h2>
+			<p className="pin-dialog-desc">
+				Sign in with your account to set a new passcode.
+			</p>
+			<div className="auth-field">
+				<label htmlFor="lock-forgot-username">Username</label>
+				<input
+					id="lock-forgot-username"
+					autoComplete="username"
+					value={username}
+					onChange={(event) => onUsername(event.target.value)}
+					// biome-ignore lint/a11y/noAutofocus: first field of a step the user just opened
+					autoFocus
+				/>
+			</div>
+			<div className="auth-field">
+				<label htmlFor="lock-forgot-password">Password</label>
+				<input
+					id="lock-forgot-password"
+					type="password"
+					autoComplete="current-password"
+					value={password}
+					onChange={(event) => onPassword(event.target.value)}
+				/>
+			</div>
+			<p className="lock-step-error" role="alert">
+				{message ?? ""}
+			</p>
+			<div className="pin-dialog-actions">
+				<button type="button" className="pin-dialog-cancel" onClick={onCancel}>
+					{cancelLabel}
+				</button>
+				<button type="submit" className="pin-dialog-confirm" disabled={locked}>
+					Continue
+				</button>
+			</div>
+		</form>
 	);
 }
