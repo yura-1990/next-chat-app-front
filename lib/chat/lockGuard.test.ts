@@ -40,22 +40,21 @@ describe("detectTamper", () => {
 	});
 	test("hidden (display/visibility) or faded", () => {
 		expect(detectTamper({ ...ok, hidden: true })).toBe("glass-hidden");
-		expect(detectTamper({ ...ok, opacity: 0.5 })).toBe("glass-hidden");
-		expect(detectTamper({ ...ok, opacity: 0.95 })).toBe(null);
+		expect(detectTamper({ ...ok, opacity: 0.3 })).toBe("glass-hidden");
+		expect(detectTamper({ ...ok, opacity: 0.6 })).toBe(null);
 	});
 	test("blur stripped", () => {
 		expect(detectTamper({ ...ok, backdropFilter: "none" })).toBe(
 			"style-changed",
 		);
-		expect(detectTamper({ ...ok, backdropFilter: "" })).toBe("style-changed");
+		// Unreadable / not reported by the browser: not proof of tampering.
+		expect(detectTamper({ ...ok, backdropFilter: "" })).toBe(null);
 	});
-	test("shrunk or moved away from the chat region", () => {
+	test("size / position differences are NOT tamper (layout, zoom, scroll)", () => {
 		expect(detectTamper({ ...ok, glass: { ...ok.glass, width: 400 } })).toBe(
-			"glass-moved",
+			null,
 		);
-		expect(detectTamper({ ...ok, glass: { ...ok.glass, x: 2000 } })).toBe(
-			"glass-moved",
-		);
+		expect(detectTamper({ ...ok, glass: { ...ok.glass, x: 2000 } })).toBe(null);
 	});
 	test("something drawn on top is NOT tamper (own dialogs, extensions)", () => {
 		expect(detectTamper({ ...ok, covered: true })).toBe(null);

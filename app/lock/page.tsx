@@ -123,21 +123,14 @@ function measureGlass(
 			covered: false,
 		};
 	}
-	let hidden = false;
-	let opacity = 1;
-	for (
-		let node: HTMLElement | null = glass;
-		node && node !== document.documentElement;
-		node = node.parentElement
-	) {
-		const style = getComputedStyle(node);
-		if (style.display === "none" || style.contentVisibility === "hidden") {
-			hidden = true;
-		}
-		opacity *= Number.parseFloat(style.opacity || "1");
-	}
+	// The glass element's own style only: ancestors get hidden by Next when
+	// it preserves this route, which is not tampering.
 	const own = getComputedStyle(glass);
-	if (own.visibility !== "visible") hidden = true;
+	const hidden =
+		own.display === "none" ||
+		own.visibility === "hidden" ||
+		own.contentVisibility === "hidden";
+	const opacity = Number.parseFloat(own.opacity || "1");
 	const backdropFilter = BACKDROP_SUPPORTED
 		? own.backdropFilter ||
 			own.getPropertyValue("-webkit-backdrop-filter") ||
