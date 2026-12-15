@@ -2174,6 +2174,9 @@ export default function Home() {
 	const lastBottomScrollRef = useRef<{
 		chatId: string;
 		messageCount: number;
+		// Newest message id at the last check — tells a message appended at
+		// the bottom apart from older history prepended at the top.
+		lastMessageId: string | null;
 	} | null>(null);
 	// Remembers each chat's reading position (the message currently at the
 	// top of the viewport), `null` meaning "was at the bottom" — kept
@@ -2273,15 +2276,25 @@ export default function Home() {
 		const el = messageScrollRef.current;
 		if (!el || !active) return;
 
-		if (pendingTopRestoreRef.current) {
+		const lastMessageId = active.messages.at(-1)?.id ?? null;
+		const anchor = topAnchorRef.current;
+		if (
+			pendingTopRestoreRef.current &&
+			anchor?.chatId === active.id &&
+			active.messages[0]?.id !== anchor.messageId
+		) {
 			// Older history was just prepended — keep the messages the user
-			// was looking at in the same visual spot instead of jumping.
+			// was looking at in the same visual spot instead of jumping. Only
+			// consumed once the first message actually changed: an unrelated
+			// update to this chat (typing, presence, a read receipt) landing
+			// while the page is still in flight must not use it up.
 			pendingTopRestoreRef.current = false;
 			restoreTopAnchor();
 			stickToBottomRef.current = false;
 			lastBottomScrollRef.current = {
 				chatId: active.id,
 				messageCount: active.messages.length,
+				lastMessageId,
 			};
 			return;
 		}
@@ -2313,23 +2326,34 @@ export default function Home() {
 			lastBottomScrollRef.current = {
 				chatId: active.id,
 				messageCount: active.messages.length,
+				lastMessageId,
 			};
 			return;
 		}
 
-		const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+		// Only a message appended at the bottom moves the view. Any other
+		// update to this chat (typing, presence, read receipts, edits, older
+		// history) re-renders it too, and snapping on those yanked the user
+		// back down while they were scrolling up.
+		// (A deleted last message or a pending id swapped for the real one
+		// changes the newest id without the list growing — not "new".)
 		const added = active.messages.length - previous.messageCount;
-		if (distanceFromBottom < 150) {
-			el.scrollTop = el.scrollHeight;
-			setNewBelowCount(0);
-			stickToBottomRef.current = true;
-		} else if (added > 0) {
-			setNewBelowCount((count) => count + added);
-			stickToBottomRef.current = false;
+		const appended =
+			added > 0 &&
+			lastMessageId !== null &&
+			lastMessageId !== previous.lastMessageId;
+		if (appended) {
+			if (stickToBottomRef.current) {
+				el.scrollTop = el.scrollHeight;
+				setNewBelowCount(0);
+			} else {
+				setNewBelowCount((count) => count + added);
+			}
 		}
 		lastBottomScrollRef.current = {
 			chatId: active.id,
 			messageCount: active.messages.length,
+			lastMessageId,
 		};
 	}, [active]);
 
@@ -2393,6 +2417,12 @@ export default function Home() {
 				void session.loadOlderMessages(chatId).finally(() => {
 					loadingOlderTriggerRef.current = false;
 					setLoadingOlder(false);
+					// Nothing was prepended (no more history, or the request
+					// failed): drop the pending restore once React has
+					// committed, so it can't fire on some later update.
+					requestAnimationFrame(() => {
+						pendingTopRestoreRef.current = false;
+					});
 				});
 			},
 			// Fires a bit before the sentinel is actually on screen, so the
