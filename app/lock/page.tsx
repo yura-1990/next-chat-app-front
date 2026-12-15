@@ -307,7 +307,11 @@ export default function LockPage() {
 			const stored = loadSession();
 			if (stored) reportTamper(stored.token, kind);
 			clearSession();
-			router.replace("/blocked");
+			// Full page load, not a client-side route change: Next keeps this
+			// route mounted in the background, and React never re-creates a
+			// node DevTools deleted — the next visit to /lock would show the
+			// same broken DOM and trip the guard again on a clean login.
+			window.location.replace("/blocked");
 		}
 		const observer = new MutationObserver(check);
 		observer.observe(document.documentElement, {
@@ -334,7 +338,7 @@ export default function LockPage() {
 			cancelAnimationFrame(frame);
 			window.removeEventListener("load", arm);
 		};
-	}, [router]);
+	}, []);
 
 	// Clock: tick on each minute boundary, or every second while a lockout
 	// countdown is running.
