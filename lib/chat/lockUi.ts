@@ -29,8 +29,26 @@ export function passcodeLength(passcode: string): number {
 	return Array.from(passcode).length;
 }
 
+/**
+ * At least PASSCODE_MIN characters and not only whitespace (the server
+ * rejects that). The passcode is otherwise sent exactly as typed — no
+ * trimming, spaces count.
+ */
 export function canSubmitPasscode(passcode: string): boolean {
-	return passcodeLength(passcode) >= PASSCODE_MIN;
+	return passcodeLength(passcode) >= PASSCODE_MIN && /\S/u.test(passcode);
+}
+
+/** Copy for the server's 400 "invalid passcode" (never counts as a try). */
+export function describeInvalidPasscode(): string {
+	return `${PASSCODE_MIN}–${PASSCODE_MAX} characters, not only spaces`;
+}
+
+/**
+ * `/verify` answers 400 both for "lock not enabled" and for an invalid
+ * passcode; only the former means "nothing to unlock, go back in".
+ */
+export function isLockNotEnabledError(message: string): boolean {
+	return /not enabled/i.test(message);
 }
 
 /**

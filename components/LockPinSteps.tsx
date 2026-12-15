@@ -9,7 +9,11 @@ import {
 	type LockOutcome,
 	resetLockWithPassword,
 } from "@/lib/chat/lock";
-import { secondsLeft } from "@/lib/chat/lockUi";
+import {
+	describeInvalidPasscode,
+	isLockNotEnabledError,
+	secondsLeft,
+} from "@/lib/chat/lockUi";
 
 export const GENERIC_LOCK_ERROR = "Something went wrong — try again.";
 
@@ -18,6 +22,20 @@ export const PIN_SUCCESS_MS = 280;
 
 export function pause(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Copy for a thrown lock-request error. A 400 is the server refusing the
+ * passcode's shape (never counted as an attempt) — or, from /verify and
+ * /disable, "lock not enabled", whose own text is clearer.
+ */
+export function describeLockError(err: unknown): string {
+	if (err instanceof ApiError && err.status === 400) {
+		return isLockNotEnabledError(err.message)
+			? "App Lock is already off."
+			: describeInvalidPasscode();
+	}
+	return GENERIC_LOCK_ERROR;
 }
 
 /** Copy for a failed passcode / password check. */
@@ -206,12 +224,14 @@ export function ForgotPinFlow({
 				return;
 			}
 			setNewPin("");
+			if (err instanceof ApiError && err.status === 400) {
+				// The new passcode was refused: ask for it again.
+				setStep("new");
+				fail(describeLockError(err));
+				return;
+			}
 			setStep("account");
-			fail(
-				err instanceof ApiError && err.message
-					? err.message
-					: GENERIC_LOCK_ERROR,
-			);
+			fail(describeLockError(err));
 		} finally {
 			setBusy(false);
 		}

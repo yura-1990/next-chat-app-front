@@ -19,8 +19,10 @@ import { ApiError, getMe } from "@/lib/chat/api";
 import { lockSession, verifyLock } from "@/lib/chat/lock";
 import { markJustUnlocked } from "@/lib/chat/lockSignal";
 import {
+	describeInvalidPasscode,
 	formatClock,
 	initialsFor,
+	isLockNotEnabledError,
 	msUntilNextMinute,
 	secondsLeft,
 } from "@/lib/chat/lockUi";
@@ -199,9 +201,19 @@ export default function LockPage() {
 			}
 			setErrorKey((key) => key + 1);
 		} catch (err) {
-			if (err instanceof ApiError && err.status === 400) {
+			if (
+				err instanceof ApiError &&
+				err.status === 400 &&
+				isLockNotEnabledError(err.message)
+			) {
 				// App Lock was turned off elsewhere — nothing to unlock.
 				leave();
+				return;
+			}
+			if (err instanceof ApiError && err.status === 400) {
+				// Passcode shape refused (not counted as an attempt).
+				setError(describeInvalidPasscode());
+				setErrorKey((key) => key + 1);
 				return;
 			}
 			if (err instanceof ApiError && err.status === 401) {

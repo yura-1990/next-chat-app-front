@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
+	describeLockError,
 	describeLockOutcome,
 	ForgotPinFlow,
 	GENERIC_LOCK_ERROR,
@@ -147,12 +148,7 @@ export function LockSetupDialog({
 				return;
 			}
 			// (A 423 — locked meanwhile — already sent the page to /lock.)
-			fail(
-				err instanceof ApiError && err.message
-					? err.message
-					: GENERIC_LOCK_ERROR,
-				onErrorStep,
-			);
+			fail(describeLockError(err), onErrorStep);
 		} finally {
 			setBusy(false);
 		}

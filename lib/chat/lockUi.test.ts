@@ -2,10 +2,12 @@ import { describe, expect, test } from "bun:test";
 import {
 	canSubmitPasscode,
 	clampIdleMinutes,
+	describeInvalidPasscode,
 	formatClock,
 	heartbeatDue,
 	initialsFor,
 	isIdle,
+	isLockNotEnabledError,
 	msUntilNextMinute,
 	PASSCODE_MAX,
 	parseActivityStamp,
@@ -40,6 +42,11 @@ describe("passcodeLength / canSubmitPasscode", () => {
 		expect(canSubmitPasscode("abc")).toBe(false);
 		expect(canSubmitPasscode("abcd")).toBe(true);
 		expect(canSubmitPasscode("😀😀😀😀")).toBe(true);
+	});
+	test("only spaces is not a passcode; spaces inside one are kept", () => {
+		expect(canSubmitPasscode("    ")).toBe(false);
+		expect(canSubmitPasscode(" a  ")).toBe(true);
+		expect(sanitizePasscode("  ab  ")).toBe("  ab  ");
 	});
 });
 
@@ -121,5 +128,17 @@ describe("shared idle / heartbeat", () => {
 		expect(heartbeatDue(200_000, 20_000, 300_000)).toBe(true);
 		// Past the window: stop, the server lets the session lapse.
 		expect(heartbeatDue(400_000, 20_000, 300_000)).toBe(false);
+	});
+});
+
+describe("400 handling", () => {
+	test("invalid-passcode copy", () => {
+		expect(describeInvalidPasscode()).toBe("4–32 characters, not only spaces");
+	});
+	test("tells 'lock not enabled' apart from an invalid passcode", () => {
+		expect(isLockNotEnabledError("passcode lock is not enabled")).toBe(true);
+		expect(isLockNotEnabledError("passcode must be 4-32 characters")).toBe(
+			false,
+		);
 	});
 });
