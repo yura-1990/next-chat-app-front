@@ -217,3 +217,19 @@ export async function setLockIdleSeconds(
 		body: JSON.stringify({ idle_seconds: idleSeconds }),
 	});
 }
+
+/**
+ * `POST /security/lock/tamper` — tells the server (and so the account
+ * owner) that the lock screen was tampered with. Fire-and-forget, capped
+ * at 3 s; the caller signs the device out either way.
+ */
+export function reportTamper(token: string, kind: string): void {
+	void request("/security/lock/tamper", {
+		method: "POST",
+		token,
+		body: JSON.stringify({ kind }),
+		signal: AbortSignal.timeout(3_000),
+		// Survive the navigation to /blocked that follows immediately.
+		keepalive: true,
+	}).catch(() => {});
+}

@@ -50,6 +50,8 @@ type RawChatSummary = {
 	handle: string | null;
 	my_role: string | null;
 	unread_count: number;
+	// The system "Notifications" chat (messages from the `connect` user).
+	is_notifications?: boolean;
 };
 
 type RawReplyPreview = {
@@ -123,6 +125,9 @@ export type ChatSummary = {
 	// offline/disconnected when messages arrived, unlike a purely
 	// client-local "increment while connected" counter.
 	unreadCount: number;
+	// The read-only system "Notifications" chat: only the `connect` system
+	// user posts there (security alerts and the like).
+	isNotifications: boolean;
 };
 
 export type ApiMedia = {
@@ -301,6 +306,7 @@ export async function listChats(token: string): Promise<ChatSummary[]> {
 		handle: c.handle,
 		myRole: c.my_role,
 		unreadCount: c.unread_count,
+		isNotifications: c.is_notifications === true,
 	}));
 }
 
@@ -477,6 +483,22 @@ export async function createDirectChat(token: string, withUserId: string) {
 // for.
 export async function getOrCreateSavedMessages(token: string): Promise<string> {
 	const body = (await request("/chats/saved", {
+		method: "POST",
+		token,
+	})) as { chat_id: string };
+	return body.chat_id;
+}
+
+// The id of the `connect` system user that posts into the Notifications
+// chat. Never a real person: no profile, no "start chat", no block/report.
+export const SYSTEM_USER_ID = "1";
+
+// The read-only system "Notifications" chat — created on first call,
+// idempotent like `getOrCreateSavedMessages`.
+export async function getOrCreateNotificationsChat(
+	token: string,
+): Promise<string> {
+	const body = (await request("/chats/notifications", {
 		method: "POST",
 		token,
 	})) as { chat_id: string };

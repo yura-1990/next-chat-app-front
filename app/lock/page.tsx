@@ -1,6 +1,18 @@
 "use client";
 
-import { LogOut } from "lucide-react";
+import {
+	Archive,
+	Ban,
+	Bookmark,
+	Languages,
+	Lock,
+	LogOut,
+	Monitor,
+	Moon,
+	Settings2,
+	Sun,
+	UserPlus,
+} from "lucide-react";
 import { useRouter } from "next/navigation";
 import {
 	useCallback,
@@ -9,30 +21,34 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { ForgotPasscodeFlow } from "@/components/ForgotPasscodeFlow";
 import {
-	ForgotPinFlow,
 	GENERIC_LOCK_ERROR,
 	PIN_SUCCESS_MS,
 	pause,
 } from "@/components/LockPinSteps";
-import { PinInput } from "@/components/PinInput";
+import { MaskedPasscodeField } from "@/components/MaskedPasscodeField";
 import {
 	ACCENT_COLORS,
 	ACCENT_PALETTES,
 	type AccentColor,
 } from "@/lib/chat/accentColors";
 import { ApiError, getMe } from "@/lib/chat/api";
-import { lockSession, verifyLock } from "@/lib/chat/lock";
+import { lockSession, reportTamper, verifyLock } from "@/lib/chat/lock";
+import {
+	type Box,
+	detectTamper,
+	type GlassSnapshot,
+} from "@/lib/chat/lockGuard";
 import { markJustUnlocked } from "@/lib/chat/lockSignal";
 import {
+	canSubmitPasscode,
 	describeInvalidPasscode,
 	formatClock,
-	initialsFor,
 	isLockNotEnabledError,
 	msUntilNextMinute,
 	secondsLeft,
 } from "@/lib/chat/lockUi";
-import { colorForUsername } from "@/lib/chat/presentation";
 import {
 	clearSession,
 	loadSession,
@@ -46,7 +62,7 @@ type Theme = "system" | "light" | "dark";
  * Same theme + accent the chat page applies (`chat-theme`, `chat-accent`
  * in localStorage) — a hard load straight onto /lock gets it too.
  */
-function applyStoredAppearance() {
+function applyStoredAppearance(): Theme {
 	const root = document.documentElement;
 	const storedTheme = localStorage.getItem("chat-theme") as Theme | null;
 	const theme: Theme =
@@ -67,47 +83,107 @@ function applyStoredAppearance() {
 		root.style.setProperty("--accent-dark", palette.accentDark);
 		root.style.setProperty("--accent-wash", palette.accentWash);
 	}
+	return theme;
 }
 
-type Profile = { name: string; avatarUrl: string | null };
+const PASSCODE_FIELD = ".masked-field-input";
+
+function toBox(rect: DOMRect): Box {
+	return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+}
+
+const BACKDROP_SUPPORTED =
+	typeof CSS !== "undefined" &&
+	(CSS.supports("backdrop-filter", "blur(1px)") ||
+		CSS.supports("-webkit-backdrop-filter", "blur(1px)"));
+
+/** Measures the glass for `detectTamper` (pure logic in lib/chat/lockGuard). */
+function measureGlass(
+	glass: HTMLElement | null,
+	region: HTMLElement | null,
+): GlassSnapshot | null {
+	const empty: Box = { x: 0, y: 0, width: 0, height: 0 };
+	const viewport = { width: window.innerWidth, height: window.innerHeight };
+	if (
+		!glass ||
+		!region ||
+		!glass.isConnected ||
+		!region.isConnected ||
+		glass.parentElement !== region
+	) {
+		return {
+			connected: false,
+			hidden: false,
+			opacity: 1,
+			backdropFilter: "",
+			glass: empty,
+			region: empty,
+			viewport,
+			covered: false,
+		};
+	}
+	let hidden = false;
+	let opacity = 1;
+	for (
+		let node: HTMLElement | null = glass;
+		node && node !== document.documentElement;
+		node = node.parentElement
+	) {
+		const style = getComputedStyle(node);
+		if (style.display === "none" || style.contentVisibility === "hidden") {
+			hidden = true;
+		}
+		opacity *= Number.parseFloat(style.opacity || "1");
+	}
+	const own = getComputedStyle(glass);
+	if (own.visibility !== "visible") hidden = true;
+	const backdropFilter = BACKDROP_SUPPORTED
+		? own.backdropFilter ||
+			own.getPropertyValue("-webkit-backdrop-filter") ||
+			""
+		: // Browser without backdrop-filter: nothing to check.
+			"unsupported";
+	const glassRect = glass.getBoundingClientRect();
+	const centre = document.elementFromPoint(
+		glassRect.x + glassRect.width / 2,
+		glassRect.y + glassRect.height / 2,
+	);
+	return {
+		connected: true,
+		hidden,
+		opacity,
+		backdropFilter,
+		glass: toBox(glassRect),
+		region: toBox(region.getBoundingClientRect()),
+		viewport,
+		// null = centre is outside the viewport; "moved" covers that case.
+		covered: centre !== null && !glass.contains(centre),
+	};
+}
 
 /**
  * App Lock v2: the lock lives on its own route, so the chat page and all
  * of its in-memory data are gone while this shows. The device session is
  * locked server-side too — only `/me` and `/security/lock/*` answer until
  * the passcode (or the account password, via "Forgot passcode?") unlocks it.
+ *
+ * Laid out like the app: the real header (decorative icons only) stays
+ * crisp, and frosted glass covers the chat region over a placeholder
+ * shell — no real chat data is ever on this page.
  */
 export default function LockPage() {
 	const router = useRouter();
 	const [session, setSession] = useState<Session | null>(null);
 	const pageRef = useRef<HTMLElement>(null);
-
-	// Typing anywhere on the page goes into the passcode boxes, even when
-	// the field lost focus (clicked elsewhere, window re-focused).
-	useEffect(() => {
-		function onKeyDown(event: KeyboardEvent) {
-			if (event.ctrlKey || event.metaKey || event.altKey) return;
-			const active = document.activeElement as HTMLElement | null;
-			if (active?.closest("input, textarea, select")) return;
-			if (event.key.length !== 1 && event.key !== "Backspace") return;
-			pageRef.current
-				?.querySelector<HTMLInputElement>(".pin-input-field:not(:disabled)")
-				?.focus();
-		}
-		function onWindowFocus() {
-			pageRef.current
-				?.querySelector<HTMLInputElement>(".pin-input-field:not(:disabled)")
-				?.focus();
-		}
-		window.addEventListener("keydown", onKeyDown, true);
-		window.addEventListener("focus", onWindowFocus);
-		return () => {
-			window.removeEventListener("keydown", onKeyDown, true);
-			window.removeEventListener("focus", onWindowFocus);
-		};
-	}, []);
-	const [profile, setProfile] = useState<Profile | null>(null);
+	const regionRef = useRef<HTMLDivElement>(null);
+	const glassRef = useRef<HTMLElement>(null);
+	// Set before any navigation away, so the guard never mistakes the route
+	// being hidden for tampering.
+	const leavingRef = useRef(false);
+	const [theme, setTheme] = useState<Theme>("system");
 	const [now, setNow] = useState<number | null>(null);
+	const [passcode, setPasscode] = useState("");
+	const [reveal, setReveal] = useState(false);
 	const [attemptsRemaining, setAttemptsRemaining] = useState<number | null>(
 		null,
 	);
@@ -117,28 +193,26 @@ export default function LockPage() {
 	const [busy, setBusy] = useState(false);
 	const [success, setSuccess] = useState(false);
 	const [forgotOpen, setForgotOpen] = useState(false);
-	// Remounts the passcode boxes each time this route is shown again.
-	const [visit, setVisit] = useState(0);
 
+	const go = useCallback(
+		(path: string) => {
+			leavingRef.current = true;
+			router.replace(path);
+		},
+		[router],
+	);
 	// Unlocked (passcode or password reset): "/" must not lock again on arrival.
 	const unlocked = useCallback(() => {
 		markJustUnlocked();
-		router.replace("/");
-	}, [router]);
-	const leave = useCallback(() => router.replace("/"), [router]);
-
-	// Before paint, so a client-side arrival never flashes the wrong theme
-	// (a hard load is covered by the inline script in app/layout.tsx).
-	useLayoutEffect(() => {
-		applyStoredAppearance();
-	}, []);
+		go("/");
+	}, [go]);
 	const signOut = useCallback(
 		(notice?: string) => {
 			clearSession();
 			if (notice) setSignInNotice(notice);
-			router.replace("/");
+			go("/");
 		},
-		[router],
+		[go],
 	);
 	// Too many wrong tries, or a token the server no longer accepts (e.g.
 	// one issued before App Lock v2) — the login screen says why.
@@ -147,10 +221,39 @@ export default function LockPage() {
 		[signOut],
 	);
 
-	// Session + profile. Runs again each time Next shows this (preserved)
-	// route, so every visit starts clean and re-locks the session.
+	// Before paint, so a client-side arrival never flashes the wrong theme
+	// (a hard load is covered by the inline script in app/layout.tsx).
+	useLayoutEffect(() => {
+		setTheme(applyStoredAppearance());
+	}, []);
+
+	// Typing anywhere on the page goes into the passcode field, even when
+	// it lost focus (clicked elsewhere, window re-focused).
 	useEffect(() => {
-		setVisit((value) => value + 1);
+		function focusField() {
+			pageRef.current?.querySelector<HTMLInputElement>(PASSCODE_FIELD)?.focus();
+		}
+		function onKeyDown(event: KeyboardEvent) {
+			if (event.ctrlKey || event.metaKey || event.altKey) return;
+			const active = document.activeElement as HTMLElement | null;
+			if (active?.closest("input, textarea, select")) return;
+			if (event.key.length !== 1 && event.key !== "Backspace") return;
+			focusField();
+		}
+		window.addEventListener("keydown", onKeyDown, true);
+		window.addEventListener("focus", focusField);
+		return () => {
+			window.removeEventListener("keydown", onKeyDown, true);
+			window.removeEventListener("focus", focusField);
+		};
+	}, []);
+
+	// Session. Runs again each time Next shows this (preserved) route, so
+	// every visit starts clean and re-locks the session.
+	useEffect(() => {
+		leavingRef.current = false;
+		setPasscode("");
+		setReveal(false);
 		setAttemptsRemaining(null);
 		setLockedUntil(null);
 		setError(null);
@@ -162,7 +265,7 @@ export default function LockPage() {
 		const stored = loadSession();
 		setSession(stored);
 		if (!stored) {
-			router.replace("/");
+			go("/");
 			return;
 		}
 		let cancelled = false;
@@ -170,27 +273,68 @@ export default function LockPage() {
 			.then((me) => {
 				if (cancelled) return;
 				if (!me.lockEnabled) {
-					router.replace("/");
+					go("/");
 					return;
 				}
-				setProfile({ name: me.username, avatarUrl: me.avatarUrl });
 				// Arriving here always means "locked" — make sure the server
 				// agrees even if the lock request on the way here was lost.
 				if (!me.sessionLocked) void lockSession(stored.token).catch(() => {});
 			})
 			.catch((err: unknown) => {
 				if (cancelled) return;
-				if (err instanceof ApiError && err.status === 401) {
-					forcedOut();
-					return;
-				}
-				// Offline: still show the lock with the stored name.
-				setProfile({ name: stored.username, avatarUrl: null });
+				if (err instanceof ApiError && err.status === 401) forcedOut();
+				// Offline: the lock stays up; the passcode check will retry.
 			});
 		return () => {
 			cancelled = true;
 		};
-	}, [router, forcedOut]);
+	}, [go, forcedOut]);
+
+	// Tamper guard: the glass must stay connected, visible, blurred, in
+	// place over the chat region and on top. Checked on every DOM/style
+	// change and once a second. Layout effect, so its cleanup runs in the
+	// same commit that hides this route — never a stale check afterwards.
+	useLayoutEffect(() => {
+		let stopped = false;
+		let armed = false;
+		function check() {
+			if (stopped || !armed || leavingRef.current) return;
+			const snapshot = measureGlass(glassRef.current, regionRef.current);
+			const kind = snapshot ? detectTamper(snapshot) : null;
+			if (!kind) return;
+			stopped = true;
+			leavingRef.current = true;
+			const stored = loadSession();
+			if (stored) reportTamper(stored.token, kind);
+			clearSession();
+			router.replace("/blocked");
+		}
+		const observer = new MutationObserver(check);
+		observer.observe(document.documentElement, {
+			subtree: true,
+			childList: true,
+			attributes: true,
+			attributeFilter: ["style", "class", "hidden", "id"],
+		});
+		const interval = setInterval(check, 1000);
+		// Arm once styles are in and the first frame is laid out.
+		let frame = 0;
+		function arm() {
+			frame = requestAnimationFrame(() => {
+				armed = true;
+				check();
+			});
+		}
+		if (document.readyState === "complete") arm();
+		else window.addEventListener("load", arm, { once: true });
+		return () => {
+			stopped = true;
+			observer.disconnect();
+			clearInterval(interval);
+			cancelAnimationFrame(frame);
+			window.removeEventListener("load", arm);
+		};
+	}, [router]);
 
 	// Clock: tick on each minute boundary, or every second while a lockout
 	// countdown is running.
@@ -209,12 +353,19 @@ export default function LockPage() {
 		return () => clearTimeout(timer);
 	}, [counting]);
 
-	async function onPin(pin: string) {
-		if (!session || busy) return;
+	const lockedOut = counting;
+	const disabled = busy || success || lockedOut || !session;
+
+	async function submit() {
+		if (!session || disabled) return;
+		if (!canSubmitPasscode(passcode)) {
+			setErrorKey((key) => key + 1);
+			return;
+		}
 		setBusy(true);
 		setError(null);
 		try {
-			const outcome = await verifyLock(session.token, pin);
+			const outcome = await verifyLock(session.token, passcode);
 			if (outcome.ok) {
 				setSuccess(true);
 				await pause(PIN_SUCCESS_MS);
@@ -225,6 +376,7 @@ export default function LockPage() {
 				signOut("Too many attempts — please sign in again.");
 				return;
 			}
+			setPasscode("");
 			if (outcome.reason === "wrong_passcode") {
 				setAttemptsRemaining(outcome.attemptsRemaining);
 				setError("Wrong passcode");
@@ -239,7 +391,7 @@ export default function LockPage() {
 				isLockNotEnabledError(err.message)
 			) {
 				// App Lock was turned off elsewhere — nothing to unlock.
-				leave();
+				go("/");
 				return;
 			}
 			if (err instanceof ApiError && err.status === 400) {
@@ -259,15 +411,7 @@ export default function LockPage() {
 		}
 	}
 
-	const lockedOut = counting;
 	const date = now === null ? null : new Date(now);
-	const name = profile?.name ?? session?.username ?? "";
-
-	function focusPasscodeField() {
-		pageRef.current
-			?.querySelector<HTMLInputElement>(".pin-input-field:not(:disabled)")
-			?.focus();
-	}
 
 	let status: string | null = null;
 	if (lockedOut && lockedUntil !== null && now !== null) {
@@ -285,95 +429,162 @@ export default function LockPage() {
 			ref={pageRef}
 			onPointerDown={(event) => {
 				// Clicking anywhere (but a button, link or field) puts the caret
-				// back in the passcode boxes.
+				// back in the passcode field.
 				const target = event.target as HTMLElement;
-				if (target.closest("button, a, input, textarea, select")) return;
+				if (target.closest("button, a, input, textarea, select, label")) return;
+				const field =
+					pageRef.current?.querySelector<HTMLInputElement>(PASSCODE_FIELD);
+				if (!field) return;
 				event.preventDefault();
-				focusPasscodeField();
+				field.focus();
 			}}
 		>
-			<div className="lock-page-bg" aria-hidden="true">
-				<LockShellBackdrop />
-				<span className="lock-blob lock-blob-a" />
-				<span className="lock-blob lock-blob-b" />
-				<span className="lock-blob lock-blob-c" />
-			</div>
-
-			<header className="lock-clock" aria-live="off">
-				<time
-					className="lock-clock-time"
-					dateTime={date ? date.toISOString() : undefined}
-				>
-					{date ? formatClock(date) : " "}
-				</time>
-				<p className="lock-clock-date">
-					{date
-						? date.toLocaleDateString(undefined, {
-								weekday: "long",
-								month: "long",
-								day: "numeric",
-							})
-						: " "}
-				</p>
-			</header>
-
-			<section className="lock-glass" aria-label="Unlock Connect">
-				{forgotOpen && session ? (
-					<ForgotPinFlow
-						token={session.token}
-						cancelLabel="Cancel"
-						onCancel={() => setForgotOpen(false)}
-						onDone={unlocked}
-						onForceLogout={forcedOut}
-					/>
-				) : (
-					<div className="lock-step" key={`pin-${visit}`}>
-						<div className="lock-avatar-wrap">
-							{profile?.avatarUrl ? (
-								// biome-ignore lint/performance/noImgElement: signed gateway URL, not a static asset next/image can optimize
-								<img className="lock-avatar" src={profile.avatarUrl} alt="" />
-							) : (
-								<span
-									className={`lock-avatar avatar-${colorForUsername(name)}`}
-									aria-hidden="true"
+			<div className="app-frame lock-frame">
+				<LockHeader theme={theme} />
+				<div className="lock-region" ref={regionRef}>
+					<div className="lock-region-bg" aria-hidden="true">
+						<LockShellBody />
+						<span className="lock-blob lock-blob-a" />
+						<span className="lock-blob lock-blob-b" />
+					</div>
+					<section
+						className="lock-glass"
+						ref={glassRef}
+						aria-label="Unlock Connect"
+					>
+						<div className="lock-glass-content">
+							<div className="lock-clock" aria-live="off">
+								<time
+									className="lock-clock-time"
+									dateTime={date ? date.toISOString() : undefined}
 								>
-									{initialsFor(name)}
-								</span>
+									{date ? formatClock(date) : " "}
+								</time>
+								<p className="lock-clock-date">
+									{date
+										? date.toLocaleDateString(undefined, {
+												weekday: "long",
+												month: "long",
+												day: "numeric",
+											})
+										: " "}
+								</p>
+							</div>
+
+							{forgotOpen && session ? (
+								<div className="lock-card">
+									<ForgotPasscodeFlow
+										token={session.token}
+										cancelLabel="Cancel"
+										onCancel={() => setForgotOpen(false)}
+										onDone={unlocked}
+										onForceLogout={forcedOut}
+									/>
+								</div>
+							) : (
+								<form
+									className="lock-card lock-step"
+									onSubmit={(event) => {
+										event.preventDefault();
+										void submit();
+									}}
+								>
+									<h1 className="lock-title">
+										<Lock
+											size={16}
+											className="lock-title-icon"
+											aria-hidden="true"
+										/>
+										Locked
+									</h1>
+									<MaskedPasscodeField
+										label="Passcode"
+										value={passcode}
+										onChange={(value) => {
+											setPasscode(value);
+											if (error) setError(null);
+										}}
+										onEnter={() => void submit()}
+										reveal={reveal}
+										onToggleReveal={() => setReveal((value) => !value)}
+										message={status}
+										errorKey={errorKey}
+										disabled={disabled}
+										autoFocus
+									/>
+									<button
+										type="submit"
+										className="pin-dialog-confirm lock-unlock-button"
+										disabled={disabled || !canSubmitPasscode(passcode)}
+									>
+										{success ? "Unlocked" : busy ? "Checking…" : "Unlock"}
+									</button>
+									<div className="lock-links">
+										<button
+											type="button"
+											className="lock-link"
+											onClick={() => setForgotOpen(true)}
+										>
+											Forgot passcode?
+										</button>
+										<button
+											type="button"
+											className="lock-link lock-link-muted"
+											onClick={() => signOut()}
+										>
+											<LogOut size={14} aria-hidden="true" />
+											Log out
+										</button>
+									</div>
+								</form>
 							)}
 						</div>
-						<h1 className="lock-name">{name || " "}</h1>
-						<p className="lock-hint">Enter your passcode</p>
-						<PinInput
-							key={`pin-${visit}`}
-							label="Passcode"
-							error={errorKey}
-							success={success}
-							disabled={busy || success || lockedOut || !session}
-							submitLabel="Unlock"
-							message={status ?? ""}
-							onSubmit={(pin) => void onPin(pin)}
-						/>
-						<div className="lock-links">
-							<button
-								type="button"
-								className="lock-link"
-								onClick={() => setForgotOpen(true)}
-							>
-								Forgot passcode?
-							</button>
-							<button
-								type="button"
-								className="lock-link lock-link-muted"
-								onClick={() => signOut()}
-							>
-								<LogOut size={14} aria-hidden="true" />
-								Log out
-							</button>
-						</div>
-					</div>
-				)}
-			</section>
+					</section>
+				</div>
+			</div>
 		</main>
+	);
+}
+
+// Same left-hand icons, in the same order, as the real header.
+const HEADER_ICONS = [
+	["settings", Settings2],
+	["saved", Bookmark],
+	["archive", Archive],
+	["blocked", Ban],
+	["groups", UserPlus],
+] as const;
+
+/**
+ * The app header, drawn crisp like the real one, with the same icons —
+ * decorative only: nothing here opens anything while locked.
+ */
+function LockHeader({ theme }: { theme: Theme }) {
+	return (
+		<div className="app-header lock-header" aria-hidden="true">
+			{HEADER_ICONS.map(([name, Icon]) => (
+				<span key={name} className="icon-button">
+					<Icon size={19} />
+				</span>
+			))}
+			<div className="header-actions-right">
+				<span className="icon-button">
+					<Languages size={19} />
+				</span>
+				<span className="icon-button settings-trigger-active">
+					<Lock size={19} />
+				</span>
+				<span className="icon-button">
+					{theme === "light" ? (
+						<Sun size={19} />
+					) : theme === "dark" ? (
+						<Moon size={19} />
+					) : (
+						<Monitor size={19} />
+					)}
+				</span>
+			</div>
+		</div>
 	);
 }
 
@@ -392,56 +603,48 @@ const SHELL_BUBBLES: { side: "in" | "out"; width: number }[] = [
 ];
 
 /**
- * The chat app's layout drawn as blurred placeholder shapes behind the
- * glass — header, chat list, open conversation — so the lock reads as
- * "frosted glass over my chats" without any real chat, name or message
- * ever being on this page.
+ * The chat region (list + open conversation) as placeholder shapes under
+ * the glass, so the lock reads as "frosted glass over my chats" without
+ * any real chat, name or message ever being on this page.
  */
-function LockShellBackdrop() {
+function LockShellBody() {
 	return (
 		<div className="lock-shell">
-			<div className="lock-shell-header">
-				{[0, 1, 2, 3, 4].map((i) => (
-					<span key={i} className="lock-shell-icon" />
+			<div className="lock-shell-list">
+				<span className="lock-shell-search" />
+				{SHELL_ROWS.map((width, i) => (
+					// biome-ignore lint/suspicious/noArrayIndexKey: static decorative list
+					<div key={i} className="lock-shell-row">
+						<span className="lock-shell-avatar" />
+						<span className="lock-shell-lines">
+							<span
+								className="lock-shell-line"
+								style={{ width: `${width}%` }}
+							/>
+							<span
+								className="lock-shell-line is-faint"
+								style={{ width: `${Math.max(30, width - 18)}%` }}
+							/>
+						</span>
+					</div>
 				))}
 			</div>
-			<div className="lock-shell-body">
-				<div className="lock-shell-list">
-					<span className="lock-shell-search" />
-					{SHELL_ROWS.map((width, i) => (
-						// biome-ignore lint/suspicious/noArrayIndexKey: static decorative list
-						<div key={i} className="lock-shell-row">
-							<span className="lock-shell-avatar" />
-							<span className="lock-shell-lines">
-								<span
-									className="lock-shell-line"
-									style={{ width: `${width}%` }}
-								/>
-								<span
-									className="lock-shell-line is-faint"
-									style={{ width: `${Math.max(30, width - 18)}%` }}
-								/>
-							</span>
-						</div>
+			<div className="lock-shell-chat">
+				<div className="lock-shell-chat-head">
+					<span className="lock-shell-avatar" />
+					<span className="lock-shell-line" style={{ width: "22%" }} />
+				</div>
+				<div className="lock-shell-bubbles">
+					{SHELL_BUBBLES.map((bubble, i) => (
+						<span
+							// biome-ignore lint/suspicious/noArrayIndexKey: static decorative list
+							key={i}
+							className={`lock-shell-bubble is-${bubble.side}`}
+							style={{ width: `${bubble.width}%` }}
+						/>
 					))}
 				</div>
-				<div className="lock-shell-chat">
-					<div className="lock-shell-chat-head">
-						<span className="lock-shell-avatar" />
-						<span className="lock-shell-line" style={{ width: "22%" }} />
-					</div>
-					<div className="lock-shell-bubbles">
-						{SHELL_BUBBLES.map((bubble, i) => (
-							<span
-								// biome-ignore lint/suspicious/noArrayIndexKey: static decorative list
-								key={i}
-								className={`lock-shell-bubble is-${bubble.side}`}
-								style={{ width: `${bubble.width}%` }}
-							/>
-						))}
-					</div>
-					<span className="lock-shell-composer" />
-				</div>
+				<span className="lock-shell-composer" />
 			</div>
 		</div>
 	);

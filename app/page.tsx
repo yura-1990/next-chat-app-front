@@ -52,6 +52,7 @@ import {
 	Send,
 	Settings2,
 	ShieldAlert,
+	ShieldCheck,
 	Smile,
 	Strikethrough,
 	Sun,
@@ -119,6 +120,7 @@ import {
 	listGroupMembers,
 	type MediaUploadKind,
 	mediaUrl,
+	SYSTEM_USER_ID,
 } from "@/lib/chat/api";
 import type { GifResult } from "@/lib/chat/giphy";
 import { lockSession } from "@/lib/chat/lock";
@@ -178,6 +180,23 @@ type Locale =
 	| "fr"
 	| "it";
 type Theme = "system" | "light" | "dark";
+
+/** Sidebar / header title: Saved Messages and Notifications get fixed names. */
+function chatTitle(conversation: UIConversation): string {
+	if (conversation.isSelf) return "Saved Messages";
+	if (conversation.isNotifications) return "Notifications";
+	return conversation.name;
+}
+
+/**
+ * The read-only system chat, or anything from the `connect` system user:
+ * no profile, no calls, no secret chat, no block/report, no composer.
+ */
+function isSystemChat(conversation: UIConversation): boolean {
+	return (
+		conversation.isNotifications || conversation.otherUserId === SYSTEM_USER_ID
+	);
+}
 type Wallpaper = "waves" | "dots" | "leaves" | "none";
 
 const WALLPAPERS: Wallpaper[] = ["waves", "dots", "leaves", "none"];
@@ -1906,9 +1925,11 @@ function ChatApp({
 	// A channel is a broadcast surface — only the owner/admins may post;
 	// every other chat kind has no such restriction.
 	const canPostInActiveChat =
-		!active?.isChannel ||
-		active.myRole === "owner" ||
-		active.myRole === "admin";
+		!active ||
+		(!isSystemChat(active) &&
+			(!active.isChannel ||
+				active.myRole === "owner" ||
+				active.myRole === "admin"));
 	const mediaItems = useMemo(() => {
 		if (!active) return [];
 		return active.messages
@@ -2050,7 +2071,7 @@ function ChatApp({
 		.filter((c) => c.archived)
 		.filter((c) => {
 			if (!trimmedQuery) return true;
-			const name = c.isSelf ? "saved messages" : c.name.toLowerCase();
+			const name = chatTitle(c).toLowerCase();
 			return name.includes(trimmedQuery);
 		});
 
@@ -2063,7 +2084,9 @@ function ChatApp({
 
 	const blockedUserIds = new Set(session.blockedUsers.map((u) => u.userId));
 	const blockedChats = conversations
-		.filter((c) => !c.isSelf && blockedUserIds.has(c.otherUserId))
+		.filter(
+			(c) => !c.isSelf && !isSystemChat(c) && blockedUserIds.has(c.otherUserId),
+		)
 		.filter(
 			(c) => !trimmedQuery || c.name.toLowerCase().includes(trimmedQuery),
 		);
@@ -2079,6 +2102,8 @@ function ChatApp({
 	// active chat on load) stays activity-ordered, so opening the app
 	// doesn't silently redirect a returning user away from their actual
 	// most recent conversation.
+	const pinRank = (c: UIConversation) =>
+		savedMessagesPinned && c.isSelf ? 0 : c.isNotifications ? 1 : 2;
 	const filtered = conversations
 		.filter((conversation) => {
 			if (conversation.archived) return false;
@@ -2086,7 +2111,8 @@ function ChatApp({
 				return false;
 			if (conversation.isSelf && !savedMessagesPinned) return false;
 			if (!trimmedQuery) return true;
-			if (conversation.name.toLowerCase().includes(trimmedQuery)) return true;
+			if (chatTitle(conversation).toLowerCase().includes(trimmedQuery))
+				return true;
 			if (
 				conversation.handle
 					?.toLowerCase()
@@ -2101,10 +2127,8 @@ function ChatApp({
 					m.text.toLowerCase().includes(trimmedQuery),
 			);
 		})
-		.sort((a, b) => {
-			if (!savedMessagesPinned) return 0;
-			return a.isSelf === b.isSelf ? 0 : a.isSelf ? -1 : 1;
-		});
+		// Then Notifications, pinned right under it (or first).
+		.sort((a, b) => pinRank(a) - pinRank(b));
 	const savedPinned = savedMessagesPinned && filtered[0]?.isSelf === true;
 
 	// When a chat only matched because of something *in* it rather than its
@@ -3654,9 +3678,11 @@ function ChatApp({
 										onClick={() => selectConversation(conversation.id)}
 									>
 										<span
-											className={`avatar avatar-${conversation.color} ${conversation.isSelf ? "avatar-saved" : ""}`}
+											className={`avatar avatar-${conversation.color} ${conversation.isSelf ? "avatar-saved" : conversation.isNotifications ? "avatar-notifications" : ""}`}
 										>
-											{conversation.isSelf ? (
+											{conversation.isNotifications ? (
+												<ShieldCheck size={16} />
+											) : conversation.isSelf ? (
 												<Bookmark size={16} />
 											) : (
 												conversation.avatar
@@ -3664,9 +3690,7 @@ function ChatApp({
 										</span>
 										<span className="conversation-copy">
 											<span className="conversation-name">
-												{conversation.isSelf
-													? "Saved Messages"
-													: conversation.name}
+												{chatTitle(conversation)}
 											</span>
 											<span className="conversation-preview">
 												{conversation.preview}
@@ -3716,7 +3740,7 @@ function ChatApp({
 												}}
 											>
 												<span
-													className={`avatar avatar-${conversation.color} ${conversation.isSelf ? "avatar-saved" : ""}`}
+													className={`avatar avatar-${conversation.color} ${conversation.isSelf ? "avatar-saved" : conversation.isNotifications ? "avatar-notifications" : ""}`}
 												>
 													{isVoiceHere ? (
 														<button
@@ -3744,6 +3768,8 @@ function ChatApp({
 													) : !conversation.isSelf && conversation.avatarUrl ? (
 														// biome-ignore lint/performance/noImgElement: server-optimized, cache-friendly avatar URL — next/image's optimizer has no use here
 														<img src={conversation.avatarUrl} alt="" />
+													) : conversation.isNotifications ? (
+														<ShieldCheck size={16} />
 													) : conversation.isSelf ? (
 														<Bookmark size={16} />
 													) : (
@@ -3751,6 +3777,7 @@ function ChatApp({
 													)}
 													{!isVoiceHere &&
 														!conversation.isSelf &&
+														!isSystemChat(conversation) &&
 														!conversation.isGroup &&
 														conversation.status === "online" && (
 															<i className="online-dot" />
@@ -3758,9 +3785,7 @@ function ChatApp({
 												</span>
 												<span className="conversation-copy">
 													<span className="conversation-name">
-														{conversation.isSelf
-															? "Saved Messages"
-															: conversation.name}
+														{chatTitle(conversation)}
 													</span>
 													{isVoiceHere ? (
 														<span className="conversation-voice-label">
@@ -3932,24 +3957,25 @@ function ChatApp({
 									}}
 								>
 									<span
-										className={`avatar avatar-${active.color} ${active.isSelf ? "avatar-saved" : ""}`}
+										className={`avatar avatar-${active.color} ${active.isSelf ? "avatar-saved" : active.isNotifications ? "avatar-notifications" : ""}`}
 									>
 										{!active.isSelf && active.avatarUrl ? (
 											// biome-ignore lint/performance/noImgElement: server-optimized, cache-friendly avatar URL — next/image's optimizer has no use here
 											<img src={active.avatarUrl} alt="" />
+										) : active.isNotifications ? (
+											<ShieldCheck size={18} />
 										) : active.isSelf ? (
 											<Bookmark size={18} />
 										) : (
 											active.avatar
 										)}
-										{!active.isSelf && !active.isGroup && !active.isChannel && (
-											<i className="online-dot" />
-										)}
+										{!active.isSelf &&
+											!isSystemChat(active) &&
+											!active.isGroup &&
+											!active.isChannel && <i className="online-dot" />}
 									</span>
 									<span className="chat-person-copy">
-										<strong>
-											{active.isSelf ? "Saved Messages" : active.name}
-										</strong>
+										<strong>{chatTitle(active)}</strong>
 										{active.isGroup || active.isChannel ? (
 											<small>
 												{active.memberCount}{" "}
@@ -3957,6 +3983,8 @@ function ChatApp({
 											</small>
 										) : active.isSelf ? (
 											<small>Notes to yourself</small>
+										) : isSystemChat(active) ? (
+											<small>Security alerts from Connect</small>
 										) : (
 											<small>
 												<i className="status-dot status-online" />
@@ -3994,31 +4022,34 @@ function ChatApp({
 									>
 										<Search size={18} />
 									</button>
-									{!active.isSelf && !active.isGroup && !active.isChannel && (
-										<>
-											<button
-												type="button"
-												className="icon-button"
-												title={t.call}
-												aria-label={t.call}
-												disabled={session.call.status !== "idle"}
-												onClick={() => session.startCall(active.id, false)}
-											>
-												<Phone size={18} />
-											</button>
-											<button
-												type="button"
-												className="icon-button video-action"
-												title={t.video}
-												aria-label={t.video}
-												disabled={session.call.status !== "idle"}
-												onClick={() => session.startCall(active.id, true)}
-											>
-												<Video size={19} />
-											</button>
-											<span className="header-divider" />
-										</>
-									)}
+									{!active.isSelf &&
+										!isSystemChat(active) &&
+										!active.isGroup &&
+										!active.isChannel && (
+											<>
+												<button
+													type="button"
+													className="icon-button"
+													title={t.call}
+													aria-label={t.call}
+													disabled={session.call.status !== "idle"}
+													onClick={() => session.startCall(active.id, false)}
+												>
+													<Phone size={18} />
+												</button>
+												<button
+													type="button"
+													className="icon-button video-action"
+													title={t.video}
+													aria-label={t.video}
+													disabled={session.call.status !== "idle"}
+													onClick={() => session.startCall(active.id, true)}
+												>
+													<Video size={19} />
+												</button>
+												<span className="header-divider" />
+											</>
+										)}
 									<div className="chat-menu-wrap">
 										<button
 											type="button"
@@ -4045,6 +4076,7 @@ function ChatApp({
 														<p className="chat-menu-error">{chatActionError}</p>
 													)}
 													{!active.isSelf &&
+														!isSystemChat(active) &&
 														!active.isGroup &&
 														!active.isChannel && (
 															<button
@@ -4086,7 +4118,7 @@ function ChatApp({
 															? "Unarchive chat"
 															: "Archive chat"}
 													</button>
-													{!active.isSelf && (
+													{!active.isSelf && !isSystemChat(active) && (
 														<button
 															type="button"
 															disabled={chatActionBusy}
@@ -4099,37 +4131,39 @@ function ChatApp({
 															{active.isGroup ? "Leave group" : "Delete chat"}
 														</button>
 													)}
-													{!active.isSelf && !active.isGroup && (
-														<>
-															<button
-																type="button"
-																disabled={chatActionBusy}
-																onClick={() => {
-																	setChatMenuOpen(false);
-																	void handleToggleBlock();
-																}}
-															>
-																<Ban size={14} />
-																{session.blockedUsers.some(
-																	(b) => b.userId === active.otherUserId,
-																)
-																	? `Unblock ${active.name}`
-																	: `Block ${active.name}`}
-															</button>
-															<button
-																type="button"
-																className="chat-menu-danger"
-																disabled={chatActionBusy}
-																onClick={() => {
-																	setChatMenuOpen(false);
-																	void handleReportSpam();
-																}}
-															>
-																<ShieldAlert size={14} />
-																Report spam
-															</button>
-														</>
-													)}
+													{!active.isSelf &&
+														!isSystemChat(active) &&
+														!active.isGroup && (
+															<>
+																<button
+																	type="button"
+																	disabled={chatActionBusy}
+																	onClick={() => {
+																		setChatMenuOpen(false);
+																		void handleToggleBlock();
+																	}}
+																>
+																	<Ban size={14} />
+																	{session.blockedUsers.some(
+																		(b) => b.userId === active.otherUserId,
+																	)
+																		? `Unblock ${active.name}`
+																		: `Block ${active.name}`}
+																</button>
+																<button
+																	type="button"
+																	className="chat-menu-danger"
+																	disabled={chatActionBusy}
+																	onClick={() => {
+																		setChatMenuOpen(false);
+																		void handleReportSpam();
+																	}}
+																>
+																	<ShieldAlert size={14} />
+																	Report spam
+																</button>
+															</>
+														)}
 												</div>
 											</>
 										)}
@@ -4458,16 +4492,31 @@ function ChatApp({
 																	onClick={() => setMessageMenuOpenId(null)}
 																/>
 																<div className="chat-menu message-menu-card">
-																	<button
-																		type="button"
-																		onClick={() => {
-																			setMessageMenuOpenId(null);
-																			setReplyTo(message);
-																		}}
-																	>
-																		<Reply size={14} />
-																		Reply
-																	</button>
+																	{isSystemChat(active) ? (
+																		<button
+																			type="button"
+																			onClick={() => {
+																				setMessageMenuOpenId(null);
+																				void navigator.clipboard
+																					?.writeText(message.text)
+																					.catch(() => {});
+																			}}
+																		>
+																			<Copy size={14} />
+																			Copy text
+																		</button>
+																	) : (
+																		<button
+																			type="button"
+																			onClick={() => {
+																				setMessageMenuOpenId(null);
+																				setReplyTo(message);
+																			}}
+																		>
+																			<Reply size={14} />
+																			Reply
+																		</button>
+																	)}
 																	<button
 																		type="button"
 																		onClick={() => {
@@ -4541,30 +4590,52 @@ function ChatApp({
 																			Edit
 																		</button>
 																	)}
-																	{(message.fromMe ||
-																		(!active.isGroup &&
-																			!active.isChannel &&
-																			!active.isSelf)) && (
+																	{isSystemChat(active) ? (
 																		<button
 																			type="button"
 																			className="chat-menu-danger"
 																			onClick={() => {
 																				setMessageMenuOpenId(null);
-																				setDeleting({
-																					chatId: active.id,
-																					message,
-																					partnerName:
-																						!active.isGroup &&
-																						!active.isChannel &&
-																						!active.isSelf
-																							? active.name
-																							: undefined,
-																				});
+																				void session
+																					.hideMessage(active.id, message.id)
+																					.then((result) => {
+																						if (!result.ok) {
+																							setSecretNotice({
+																								message: `Couldn't delete the message — ${result.error}.`,
+																							});
+																						}
+																					});
 																			}}
 																		>
 																			<Trash2 size={14} />
-																			Delete
+																			Delete for me
 																		</button>
+																	) : (
+																		(message.fromMe ||
+																			(!active.isGroup &&
+																				!active.isChannel &&
+																				!active.isSelf)) && (
+																			<button
+																				type="button"
+																				className="chat-menu-danger"
+																				onClick={() => {
+																					setMessageMenuOpenId(null);
+																					setDeleting({
+																						chatId: active.id,
+																						message,
+																						partnerName:
+																							!active.isGroup &&
+																							!active.isChannel &&
+																							!active.isSelf
+																								? active.name
+																								: undefined,
+																					});
+																				}}
+																			>
+																				<Trash2 size={14} />
+																				Delete
+																			</button>
+																		)
 																	)}
 																</div>
 															</div>
@@ -5219,6 +5290,10 @@ function ChatApp({
 											</button>
 										</form>
 									</>
+								) : isSystemChat(active) ? (
+									<div className="channel-readonly-bar">
+										<span>Only Connect can send messages here</span>
+									</div>
 								) : (
 									<div className="channel-readonly-bar">
 										<span>Only channel admins can post here.</span>
@@ -5557,7 +5632,7 @@ function ChatApp({
 			)}
 			{forwarding && (
 				<ForwardDialog
-					conversations={conversations}
+					conversations={conversations.filter((c) => !isSystemChat(c))}
 					busy={forwardBusy}
 					error={forwardError}
 					onPick={(destChatId, comment) =>
@@ -5568,7 +5643,7 @@ function ChatApp({
 			)}
 			{creatingGroupOpen && (
 				<CreateGroupDialog
-					conversations={conversations}
+					conversations={conversations.filter((c) => !isSystemChat(c))}
 					searchUsers={session.searchUsers}
 					busy={createGroupBusy}
 					error={createGroupError}
@@ -5578,7 +5653,7 @@ function ChatApp({
 			)}
 			{creatingChannelOpen && (
 				<CreateChannelDialog
-					conversations={conversations}
+					conversations={conversations.filter((c) => !isSystemChat(c))}
 					searchUsers={session.searchUsers}
 					busy={createChannelBusy}
 					error={createChannelError}

@@ -3,12 +3,10 @@
 import { KeyRound, Lock } from "lucide-react";
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
-import { PinInput } from "@/components/PinInput";
 import {
 	ApiError,
 	checkLockCredentials,
 	type LockOutcome,
-	resetLockWithPassword,
 } from "@/lib/chat/lock";
 import {
 	describeInvalidPasscode,
@@ -86,53 +84,6 @@ export function LockBadge({ icon }: { icon?: ReactNode }) {
 	);
 }
 
-/**
- * One "enter a passcode" step: badge, title, one-line hint, the boxes
- * and an error line. Give each step its own `key` so it remounts — that
- * resets the boxes and plays the step's slide-in.
- */
-export function PinStep({
-	title,
-	desc,
-	error,
-	errorKey,
-	success = false,
-	busy,
-	lockedUntil = null,
-	submitLabel = "Continue",
-	onSubmit,
-}: {
-	title: string;
-	desc: string;
-	error: string | null;
-	/** Bumped on every failure, so the boxes shake and clear. */
-	errorKey: number;
-	success?: boolean;
-	busy: boolean;
-	/** While a lockout runs: countdown instead of the error, boxes disabled. */
-	lockedUntil?: number | null;
-	submitLabel?: string;
-	onSubmit: (passcode: string) => void;
-}) {
-	const lockout = useLockoutSeconds(lockedUntil);
-	return (
-		<div className="lock-step">
-			<LockBadge />
-			<h2 className="pin-dialog-title">{title}</h2>
-			<p className="pin-dialog-desc">{desc}</p>
-			<PinInput
-				label={title}
-				error={errorKey}
-				success={success}
-				disabled={busy || success || lockout > 0}
-				submitLabel={submitLabel}
-				onSubmit={onSubmit}
-				message={lockout > 0 ? lockoutMessage(lockout) : (error ?? "")}
-			/>
-		</div>
-	);
-}
-
 export type LockCredentials = { username: string; password: string };
 
 /** Why a later step sent the user back to the username + password step. */
@@ -151,164 +102,6 @@ export function forgotNoticeFor(
 				message: describeLockOutcome(outcome, "username or password"),
 				lockedUntil: null,
 			};
-}
-
-type ForgotStep = "account" | "new" | "confirm";
-
-/**
- * Forgot passcode on /lock: username + password are checked first
- * (reset-with-password without a new passcode), then New → Repeat in the
- * boxes, then the real reset. Credentials live only in this component's
- * state and go away with it.
- */
-export function ForgotPinFlow({
-	token,
-	onDone,
-	onForceLogout,
-	onCancel,
-	cancelLabel = "Back",
-}: {
-	token: string;
-	onDone: () => void;
-	onForceLogout: () => void;
-	onCancel: () => void;
-	cancelLabel?: string;
-}) {
-	const [step, setStep] = useState<ForgotStep>("account");
-	const [credentials, setCredentials] = useState<LockCredentials | null>(null);
-	const [notice, setNotice] = useState<ForgotNotice | null>(null);
-	const [noticeRun, setNoticeRun] = useState(0);
-	const [newPin, setNewPin] = useState("");
-	const [error, setError] = useState<string | null>(null);
-	const [errorKey, setErrorKey] = useState(0);
-	const [busy, setBusy] = useState(false);
-	const [success, setSuccess] = useState(false);
-
-	function fail(message: string) {
-		setError(message);
-		setErrorKey((key) => key + 1);
-	}
-
-	function go(next: ForgotStep) {
-		setError(null);
-		setErrorKey(0);
-		setSuccess(false);
-		setStep(next);
-	}
-
-	function backToAccount(next: ForgotNotice | null) {
-		setCredentials(null);
-		setNewPin("");
-		setNotice(next);
-		setNoticeRun((run) => run + 1);
-		go("account");
-	}
-
-	async function acceptNew(pin: string) {
-		setNewPin(pin);
-		setSuccess(true);
-		await pause(PIN_SUCCESS_MS);
-		go("confirm");
-	}
-
-	async function submit(confirmPin: string) {
-		if (!credentials) return;
-		if (confirmPin !== newPin) {
-			setNewPin("");
-			setStep("new");
-			fail("Passcodes don't match — enter the new passcode again.");
-			return;
-		}
-		setBusy(true);
-		setError(null);
-		try {
-			const outcome = await resetLockWithPassword(
-				token,
-				credentials.username,
-				credentials.password,
-				newPin,
-			);
-			if (outcome.ok) {
-				setSuccess(true);
-				await pause(PIN_SUCCESS_MS);
-				onDone();
-				return;
-			}
-			if (outcome.reason === "force_logout") {
-				onForceLogout();
-				return;
-			}
-			backToAccount(forgotNoticeFor(outcome));
-		} catch (err) {
-			if (err instanceof ApiError && err.status === 401) {
-				// The device session is gone server-side — sign in again.
-				onForceLogout();
-				return;
-			}
-			setNewPin("");
-			// 400: the new passcode was refused — ask for it again.
-			setStep("new");
-			fail(describeLockError(err));
-		} finally {
-			setBusy(false);
-		}
-	}
-
-	if (step === "account" || !credentials) {
-		return (
-			<ForgotAccountStep
-				key={`account-${noticeRun}`}
-				token={token}
-				notice={notice}
-				cancelLabel={cancelLabel}
-				onCancel={onCancel}
-				onForceLogout={onForceLogout}
-				onVerified={(verified) => {
-					setCredentials(verified);
-					setNotice(null);
-					go("new");
-				}}
-			/>
-		);
-	}
-
-	return (
-		<>
-			{step === "new" ? (
-				<PinStep
-					key="new"
-					title="New passcode"
-					desc="Enter a new passcode"
-					error={error}
-					errorKey={errorKey}
-					success={success}
-					busy={busy}
-					onSubmit={(pin) => void acceptNew(pin)}
-				/>
-			) : (
-				<PinStep
-					key="confirm"
-					title="Repeat passcode"
-					desc="Enter the new passcode again"
-					error={error}
-					errorKey={errorKey}
-					success={success}
-					busy={busy}
-					submitLabel="Save"
-					onSubmit={(pin) => void submit(pin)}
-				/>
-			)}
-			<div className="pin-dialog-actions lock-single-action">
-				<button
-					type="button"
-					className="pin-dialog-cancel"
-					onClick={() => backToAccount(null)}
-				>
-					Back
-				</button>
-			</div>
-		</>
-	);
 }
 
 /**

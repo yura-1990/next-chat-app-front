@@ -219,6 +219,9 @@ export type UIConversation = {
 	// This caller's own role ("owner" | "admin" | "member"), `null` for
 	// direct/self chats where role isn't tracked.
 	myRole: string | null;
+	// The read-only system "Notifications" chat (messages come from the
+	// `connect` system user): no composer, no reply/edit/forward.
+	isNotifications: boolean;
 };
 
 export type CallStatus =
@@ -513,6 +516,7 @@ export function useChatSession(
 					memberCount: existing?.memberCount ?? 2,
 					handle: existing?.handle ?? null,
 					myRole: existing?.myRole ?? null,
+					isNotifications: existing?.isNotifications ?? false,
 					...patch,
 				};
 				return { ...current, [chatId]: next };
@@ -542,6 +546,7 @@ export function useChatSession(
 					memberCount: chat.memberCount,
 					handle: chat.handle,
 					myRole: chat.myRole,
+					isNotifications: chat.isNotifications,
 					unreadCount: chat.unreadCount,
 					preview: previewTextFor(
 						chat.lastMessage?.text ?? "",
@@ -585,6 +590,23 @@ export function useChatSession(
 		} catch {
 			// non-critical — it'll show up next time refreshChats runs anyway
 			// if it already existed, or on the next successful call otherwise
+		}
+	}, [session, upsertConversation]);
+
+	// The system "Notifications" chat always exists too (POST is
+	// idempotent), so it is in the list and subscribed from the start.
+	const ensureNotificationsChat = useCallback(async () => {
+		if (!session) return;
+		try {
+			const chatId = await api.getOrCreateNotificationsChat(session.token);
+			upsertConversation(chatId, {
+				name: "connect",
+				otherUserId: api.SYSTEM_USER_ID,
+				memberCount: 1,
+				isNotifications: true,
+			});
+		} catch {
+			// non-critical — refreshChats lists it once it exists
 		}
 	}, [session, upsertConversation]);
 
@@ -1171,11 +1193,13 @@ export function useChatSession(
 		// never echo back (no optimistic local append exists for any
 		// message, so it would just appear to do nothing).
 		let cancelled = false;
-		void ensureSavedMessages().then(() => {
-			// Unmounted / session changed while this was in flight: a socket
-			// opened now would have no owner left to close it.
-			if (!cancelled) connectGateway(session);
-		});
+		void Promise.all([ensureSavedMessages(), ensureNotificationsChat()]).then(
+			() => {
+				// Unmounted / session changed while this was in flight: a socket
+				// opened now would have no owner left to close it.
+				if (!cancelled) connectGateway(session);
+			},
+		);
 		return () => {
 			cancelled = true;
 			clientRef.current?.close();

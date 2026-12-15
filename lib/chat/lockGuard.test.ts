@@ -1,0 +1,59 @@
+import { describe, expect, test } from "bun:test";
+import { detectTamper, type GlassSnapshot } from "./lockGuard";
+
+const ok: GlassSnapshot = {
+	connected: true,
+	hidden: false,
+	opacity: 1,
+	backdropFilter: "blur(22px) saturate(1.3)",
+	glass: { x: 36, y: 90, width: 1200, height: 700 },
+	region: { x: 36, y: 90, width: 1200, height: 700 },
+	viewport: { width: 1280, height: 860 },
+	covered: false,
+};
+
+describe("detectTamper", () => {
+	test("an intact glass is fine", () => {
+		expect(detectTamper(ok)).toBe(null);
+	});
+	test("resize / zoom: glass and region scale together, no alarm", () => {
+		expect(
+			detectTamper({
+				...ok,
+				glass: { x: 18, y: 45, width: 600, height: 350 },
+				region: { x: 18, y: 45, width: 600, height: 350 },
+				viewport: { width: 640, height: 430 },
+			}),
+		).toBe(null);
+	});
+	test("within 10% of the region is tolerated", () => {
+		expect(detectTamper({ ...ok, glass: { ...ok.glass, width: 1100 } })).toBe(
+			null,
+		);
+	});
+	test("removed from the DOM", () => {
+		expect(detectTamper({ ...ok, connected: false })).toBe("glass-removed");
+	});
+	test("hidden (display/visibility) or faded", () => {
+		expect(detectTamper({ ...ok, hidden: true })).toBe("glass-hidden");
+		expect(detectTamper({ ...ok, opacity: 0.5 })).toBe("glass-hidden");
+		expect(detectTamper({ ...ok, opacity: 0.95 })).toBe(null);
+	});
+	test("blur stripped", () => {
+		expect(detectTamper({ ...ok, backdropFilter: "none" })).toBe(
+			"style-changed",
+		);
+		expect(detectTamper({ ...ok, backdropFilter: "" })).toBe("style-changed");
+	});
+	test("shrunk or moved away from the chat region", () => {
+		expect(detectTamper({ ...ok, glass: { ...ok.glass, width: 400 } })).toBe(
+			"glass-moved",
+		);
+		expect(detectTamper({ ...ok, glass: { ...ok.glass, x: 2000 } })).toBe(
+			"glass-moved",
+		);
+	});
+	test("something drawn on top of it", () => {
+		expect(detectTamper({ ...ok, covered: true })).toBe("glass-covered");
+	});
+});
