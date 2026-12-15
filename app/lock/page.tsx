@@ -2,7 +2,13 @@
 
 import { LogOut } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useLayoutEffect, useState } from "react";
+import {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import {
 	ForgotPinFlow,
 	GENERIC_LOCK_ERROR,
@@ -74,6 +80,32 @@ type Profile = { name: string; avatarUrl: string | null };
 export default function LockPage() {
 	const router = useRouter();
 	const [session, setSession] = useState<Session | null>(null);
+	const pageRef = useRef<HTMLElement>(null);
+
+	// Typing anywhere on the page goes into the passcode boxes, even when
+	// the field lost focus (clicked elsewhere, window re-focused).
+	useEffect(() => {
+		function onKeyDown(event: KeyboardEvent) {
+			if (event.ctrlKey || event.metaKey || event.altKey) return;
+			const active = document.activeElement as HTMLElement | null;
+			if (active?.closest("input, textarea, select")) return;
+			if (event.key.length !== 1 && event.key !== "Backspace") return;
+			pageRef.current
+				?.querySelector<HTMLInputElement>(".pin-input-field:not(:disabled)")
+				?.focus();
+		}
+		function onWindowFocus() {
+			pageRef.current
+				?.querySelector<HTMLInputElement>(".pin-input-field:not(:disabled)")
+				?.focus();
+		}
+		window.addEventListener("keydown", onKeyDown, true);
+		window.addEventListener("focus", onWindowFocus);
+		return () => {
+			window.removeEventListener("keydown", onKeyDown, true);
+			window.removeEventListener("focus", onWindowFocus);
+		};
+	}, []);
 	const [profile, setProfile] = useState<Profile | null>(null);
 	const [now, setNow] = useState<number | null>(null);
 	const [attemptsRemaining, setAttemptsRemaining] = useState<number | null>(
@@ -231,6 +263,12 @@ export default function LockPage() {
 	const date = now === null ? null : new Date(now);
 	const name = profile?.name ?? session?.username ?? "";
 
+	function focusPasscodeField() {
+		pageRef.current
+			?.querySelector<HTMLInputElement>(".pin-input-field:not(:disabled)")
+			?.focus();
+	}
+
 	let status: string | null = null;
 	if (lockedOut && lockedUntil !== null && now !== null) {
 		status = `Too many attempts — try again in ${secondsLeft(lockedUntil, now)}s`;
@@ -242,7 +280,18 @@ export default function LockPage() {
 	}
 
 	return (
-		<main className="lock-page">
+		<main
+			className="lock-page"
+			ref={pageRef}
+			onPointerDown={(event) => {
+				// Clicking anywhere (but a button, link or field) puts the caret
+				// back in the passcode boxes.
+				const target = event.target as HTMLElement;
+				if (target.closest("button, a, input, textarea, select")) return;
+				event.preventDefault();
+				focusPasscodeField();
+			}}
+		>
 			<div className="lock-page-bg" aria-hidden="true">
 				<span className="lock-blob lock-blob-a" />
 				<span className="lock-blob lock-blob-b" />
