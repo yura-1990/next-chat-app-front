@@ -6,13 +6,48 @@ import { LOCKED_STATUS } from "@/lib/chat/lockSignal";
 
 export const IDLE_LOCK_MS = 60_000;
 export const HEARTBEAT_MS = 30_000;
+/** Activity is reported at most this often (mousemove/scroll fire a lot). */
+const ACTIVITY_THROTTLE_MS = 1_000;
+
+// What counts as "the user is here". `scroll` doesn't bubble, so it's
+// caught in the capture phase — that covers the message list and every
+// other scroller without wiring each one.
+const ACTIVITY_EVENTS = [
+	"pointerdown",
+	"keydown",
+	"wheel",
+	"touchstart",
+	"scroll",
+	"mousemove",
+] as const;
+
+/** Calls `onActivity` (throttled) on any user activity; returns the remover. */
+function watchActivity(onActivity: () => void): () => void {
+	let last = 0;
+	const handler = () => {
+		const now = Date.now();
+		if (now - last < ACTIVITY_THROTTLE_MS) return;
+		last = now;
+		onActivity();
+	};
+	const options = { capture: true, passive: true } as const;
+	for (const type of ACTIVITY_EVENTS) {
+		window.addEventListener(type, handler, options);
+	}
+	return () => {
+		for (const type of ACTIVITY_EVENTS) {
+			window.removeEventListener(type, handler, options);
+		}
+	};
+}
 
 /**
  * App Lock v2 on the chat page. The lock itself lives on the server (per
  * device session) and on the `/lock` route; this hook only decides *when*
  * to lock and keeps an active session unlocked:
  * - idle for IDLE_LOCK_MS, or the tab hidden longer than that → lock;
- * - every HEARTBEAT_MS, if the user did anything (pointer/key) since the
+ * - every HEARTBEAT_MS, if the user did anything (pointer, key, wheel,
+ *   touch, scroll, mouse move) since the
  *   last beat, `POST /security/lock/heartbeat` — the server locks the
  *   session by itself once beats stop.
  * Locking = `POST /security/lock/lock`, then `onLock()` (the page leaves
@@ -61,9 +96,9 @@ export function useAppLock(opts: {
 		// The first beat after load counts as active — the page was just
 		// opened, and with the lock off nothing else keeps the session warm.
 		let active = true;
-		const onActivity = () => {
+		const stopWatching = watchActivity(() => {
 			active = true;
-		};
+		});
 		const beat = setInterval(() => {
 			if (!active) return;
 			active = false;
@@ -74,12 +109,9 @@ export function useAppLock(opts: {
 				else if (err.status === 401) onSignedOutRef.current();
 			});
 		}, HEARTBEAT_MS);
-		window.addEventListener("pointerdown", onActivity);
-		window.addEventListener("keydown", onActivity);
 		return () => {
 			clearInterval(beat);
-			window.removeEventListener("pointerdown", onActivity);
-			window.removeEventListener("keydown", onActivity);
+			stopWatching();
 		};
 	}, [token, lockNow]);
 
@@ -92,7 +124,6 @@ export function useAppLock(opts: {
 			if (idleTimer) clearTimeout(idleTimer);
 			idleTimer = setTimeout(() => void lockNow(), IDLE_LOCK_MS);
 		};
-		const onActivity = () => resetIdle();
 		const onVisibilityChange = () => {
 			if (document.visibilityState === "hidden") {
 				hiddenAt = Date.now();
@@ -105,13 +136,11 @@ export function useAppLock(opts: {
 			}
 		};
 		resetIdle();
-		window.addEventListener("pointerdown", onActivity);
-		window.addEventListener("keydown", onActivity);
+		const stopWatching = watchActivity(resetIdle);
 		document.addEventListener("visibilitychange", onVisibilityChange);
 		return () => {
 			if (idleTimer) clearTimeout(idleTimer);
-			window.removeEventListener("pointerdown", onActivity);
-			window.removeEventListener("keydown", onActivity);
+			stopWatching();
 			document.removeEventListener("visibilitychange", onVisibilityChange);
 		};
 	}, [lockEnabled, token, lockNow]);

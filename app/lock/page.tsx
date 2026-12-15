@@ -2,7 +2,7 @@
 
 import { LogOut } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import {
 	ForgotPinFlow,
 	GENERIC_LOCK_ERROR,
@@ -17,6 +17,7 @@ import {
 } from "@/lib/chat/accentColors";
 import { ApiError, getMe } from "@/lib/chat/api";
 import { lockSession, verifyLock } from "@/lib/chat/lock";
+import { markJustUnlocked } from "@/lib/chat/lockSignal";
 import {
 	formatClock,
 	initialsFor,
@@ -85,7 +86,18 @@ export default function LockPage() {
 	// Remounts the PIN boxes each time this route is shown again.
 	const [visit, setVisit] = useState(0);
 
+	// Unlocked (PIN or password reset): "/" must not lock again on arrival.
+	const unlocked = useCallback(() => {
+		markJustUnlocked();
+		router.replace("/");
+	}, [router]);
 	const leave = useCallback(() => router.replace("/"), [router]);
+
+	// Before paint, so a client-side arrival never flashes the wrong theme
+	// (a hard load is covered by the inline script in app/layout.tsx).
+	useLayoutEffect(() => {
+		applyStoredAppearance();
+	}, []);
 	const signOut = useCallback(
 		(notice?: string) => {
 			clearSession();
@@ -104,7 +116,6 @@ export default function LockPage() {
 	// Session + profile. Runs again each time Next shows this (preserved)
 	// route, so every visit starts clean and re-locks the session.
 	useEffect(() => {
-		applyStoredAppearance();
 		setVisit((value) => value + 1);
 		setAttemptsRemaining(null);
 		setLockedUntil(null);
@@ -174,7 +185,7 @@ export default function LockPage() {
 			if (outcome.ok) {
 				setSuccess(true);
 				await pause(PIN_SUCCESS_MS);
-				leave();
+				unlocked();
 				return;
 			}
 			if (outcome.reason === "force_logout") {
@@ -251,7 +262,7 @@ export default function LockPage() {
 						token={session.token}
 						cancelLabel="Cancel"
 						onCancel={() => setForgotOpen(false)}
-						onDone={leave}
+						onDone={unlocked}
 						onForceLogout={forcedOut}
 					/>
 				) : (

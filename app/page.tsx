@@ -121,7 +121,12 @@ import {
 	mediaUrl,
 } from "@/lib/chat/api";
 import type { GifResult } from "@/lib/chat/giphy";
-import { setOnLocked, setOnUnauthorized } from "@/lib/chat/lockSignal";
+import { lockSession } from "@/lib/chat/lock";
+import {
+	consumeJustUnlocked,
+	setOnLocked,
+	setOnUnauthorized,
+} from "@/lib/chat/lockSignal";
 import {
 	avatarForUsername,
 	colorForUsername,
@@ -1567,6 +1572,7 @@ export default function Home() {
 	const [checkRun, setCheckRun] = useState(0);
 	// "Please sign in again" for the login screen, when that's why it shows.
 	const [signInNotice, setSignInNoticeState] = useState<string | null>(null);
+	const clearSignInNotice = useCallback(() => setSignInNoticeState(null), []);
 
 	useLayoutEffect(() => () => setPhase("checking"), []);
 
@@ -1601,8 +1607,21 @@ export default function Home() {
 			try {
 				const me = await getMe(stored.token);
 				if (cancelled) return;
-				if (me.lockEnabled && me.sessionLocked) goToLock();
-				else setPhase("open");
+				const justUnlocked = consumeJustUnlocked();
+				if (!me.lockEnabled) {
+					setPhase("open");
+				} else if (!me.sessionLocked && justUnlocked) {
+					// Back from /lock after a successful unlock.
+					setPhase("open");
+				} else {
+					// A fresh load / reload with the lock on always starts
+					// locked, like Telegram: lock the session, then /lock.
+					if (!me.sessionLocked) {
+						await lockSession(stored.token).catch(() => undefined);
+						if (cancelled) return;
+					}
+					goToLock();
+				}
 			} catch (err) {
 				if (cancelled) return;
 				if (err instanceof ApiError && err.status === 401) {
@@ -1639,6 +1658,7 @@ export default function Home() {
 			onLocked={goToLock}
 			onSignedOut={signedOut}
 			signInNotice={signInNotice}
+			onSignInNoticeShown={clearSignInNotice}
 		/>
 	) : null;
 }
@@ -1647,15 +1667,22 @@ function ChatApp({
 	onLocked,
 	onSignedOut,
 	signInNotice,
+	onSignInNoticeShown,
 }: {
 	onLocked: () => void;
 	onSignedOut: () => void;
 	signInNotice: string | null;
+	/** Drops the notice once the user signs in — it is shown only once. */
+	onSignInNoticeShown: () => void;
 }) {
 	// Breaks the session <-> secret vault cycle: the session routes secret
 	// traffic through this ref, which is filled once both hooks have run.
 	const secretRouterRef = useRef<SecretRouter | null>(null);
 	const session = useChatSession({ secretRouterRef });
+	const signedIn = session.session !== null;
+	useEffect(() => {
+		if (signedIn && signInNotice) onSignInNoticeShown();
+	}, [signedIn, signInNotice, onSignInNoticeShown]);
 	const lock = useAppLock({
 		token: session.session?.token ?? null,
 		lockEnabled: session.myProfile.lockEnabled,
