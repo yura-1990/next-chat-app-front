@@ -332,7 +332,19 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, Props>(
 		}
 
 		useImperativeHandle(ref, () => ({
-			focus: () => containerRef.current?.focus(),
+			// Focus with the caret at the end of the draft (a bare focus()
+			// on a contenteditable lands at the start).
+			focus: () => {
+				const container = containerRef.current;
+				if (!container) return;
+				container.focus();
+				const range = document.createRange();
+				range.selectNodeContents(container);
+				range.collapse(false);
+				const selection = window.getSelection();
+				selection?.removeAllRanges();
+				selection?.addRange(range);
+			},
 			toggleMark: (mark) => {
 				const container = containerRef.current;
 				if (!container) return;

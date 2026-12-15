@@ -1949,6 +1949,27 @@ function ChatApp({
 		listConversations.find((conversation) => conversation.id === activeId) ??
 		conversations[0] ??
 		null;
+	// Opening a chat (clicking a partner, or the first chat on load) puts
+	// the caret in the message box, so you can type right away. Only with a
+	// mouse/trackpad: on touch screens it would pop the keyboard up.
+	const activeChatId = active?.id ?? null;
+	useEffect(() => {
+		if (!activeChatId) return;
+		if (!window.matchMedia("(pointer: fine)").matches) return;
+		const frame = requestAnimationFrame(() => {
+			// Don't steal focus from a dialog or another field the user is in.
+			const current = document.activeElement as HTMLElement | null;
+			if (
+				current &&
+				current !== document.body &&
+				current.closest("[role=dialog], [role=alertdialog], input, textarea")
+			) {
+				return;
+			}
+			draftEditorRef.current?.focus();
+		});
+		return () => cancelAnimationFrame(frame);
+	}, [activeChatId]);
 	// A channel is a broadcast surface — only the owner/admins may post;
 	// every other chat kind has no such restriction.
 	const canPostInActiveChat =
