@@ -25,8 +25,10 @@ import {
 	Forward,
 	Image,
 	Italic,
+	KeyRound,
 	Languages,
 	Lock,
+	LogIn,
 	LogOut,
 	Maximize2,
 	Menu,
@@ -4421,6 +4423,10 @@ function ChatApp({
 											<FormattedText text={active.description} />
 										)}
 									</div>
+								) : active.isNotifications &&
+									historyReadyIds.has(active.id) &&
+									active.messages.length === 0 ? (
+									<NotificationsIntro />
 								) : !active.isSelf &&
 									!active.isGroup &&
 									!active.isChannel &&
@@ -6033,5 +6039,46 @@ function ChatApp({
 				</div>
 			)}
 		</main>
+	);
+}
+
+/**
+ * Empty Notifications chat: what Connect posts here and when, instead of
+ * the "Say hi" stickers a normal empty chat shows (nobody can write here).
+ */
+function NotificationsIntro() {
+	return (
+		<div className="empty-chat notifications-intro">
+			<span className="notifications-intro-badge" aria-hidden="true">
+				<ShieldCheck size={26} strokeWidth={2.2} />
+			</span>
+			<p className="notifications-intro-title">No notifications yet</p>
+			<p className="notifications-intro-sub">
+				Connect posts security alerts about your account here:
+			</p>
+			<ul className="notifications-intro-list">
+				<li>
+					<LogIn size={16} aria-hidden="true" />
+					<span>
+						<strong>New sign-in</strong> on any device, with the browser, IP and
+						time. Tap <em>It&apos;s me</em> or <em>Terminate</em>.
+					</span>
+				</li>
+				<li>
+					<KeyRound size={16} aria-hidden="true" />
+					<span>
+						<strong>3 wrong passcodes or passwords</strong>: that device is
+						signed out.
+					</span>
+				</li>
+				<li>
+					<ShieldAlert size={16} aria-hidden="true" />
+					<span>
+						<strong>Someone tampered with the lock screen</strong>: that device
+						is signed out and reported.
+					</span>
+				</li>
+			</ul>
+		</div>
 	);
 }
