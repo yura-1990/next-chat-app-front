@@ -1,3 +1,5 @@
+import { reportStatus } from "@/lib/chat/lockSignal";
+
 const HTTP_URL =
 	process.env.NEXT_PUBLIC_GATEWAY_HTTP_URL ?? "http://127.0.0.1:8080";
 
@@ -238,6 +240,7 @@ async function request(
 			...headers,
 		},
 	});
+	reportStatus(res.status, Boolean(token));
 	const text = await res.text();
 	const body = text ? safeJsonParse(text) : null;
 	if (!res.ok) {
@@ -498,6 +501,7 @@ export async function uploadGroupAvatar(
 		},
 		body: bytes as BodyInit,
 	});
+	reportStatus(res.status);
 	const text = await res.text();
 	const body = text ? safeJsonParse(text) : null;
 	if (!res.ok) {
@@ -516,6 +520,8 @@ export type MyProfile = {
 	bio: string | null;
 	avatarUrl: string | null;
 	lockEnabled: boolean;
+	/** This device session is locked server-side (App Lock v2). */
+	sessionLocked: boolean;
 	email: string | null;
 };
 
@@ -527,6 +533,7 @@ export async function getMe(token: string): Promise<MyProfile> {
 		bio: string | null;
 		avatar_url: string | null;
 		lock_enabled: boolean;
+		session_locked?: boolean;
 		email: string | null;
 	};
 	return {
@@ -536,6 +543,7 @@ export async function getMe(token: string): Promise<MyProfile> {
 		bio: body.bio,
 		avatarUrl: body.avatar_url ? mediaUrl(body.avatar_url) : null,
 		lockEnabled: body.lock_enabled,
+		sessionLocked: body.session_locked ?? false,
 		email: body.email,
 	};
 }
@@ -599,6 +607,7 @@ export async function uploadMyAvatar(
 		},
 		body: bytes as BodyInit,
 	});
+	reportStatus(res.status);
 	const text = await res.text();
 	const body = text ? safeJsonParse(text) : null;
 	if (!res.ok) {
@@ -829,6 +838,7 @@ export function uploadMedia(
 			};
 		}
 		xhr.onload = () => {
+			reportStatus(xhr.status);
 			const text = xhr.responseText;
 			const body = text ? safeJsonParse(text) : null;
 			if (xhr.status < 200 || xhr.status >= 300) {

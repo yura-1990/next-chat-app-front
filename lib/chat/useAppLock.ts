@@ -1,113 +1,120 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, type LockOutcome, verifyLock } from "@/lib/chat/lock";
+import { ApiError, lockSession, sendLockHeartbeat } from "@/lib/chat/lock";
+import { LOCKED_STATUS } from "@/lib/chat/lockSignal";
 
 export const IDLE_LOCK_MS = 60_000;
+export const HEARTBEAT_MS = 30_000;
 
+/**
+ * App Lock v2 on the chat page. The lock itself lives on the server (per
+ * device session) and on the `/lock` route; this hook only decides *when*
+ * to lock and keeps an active session unlocked:
+ * - idle for IDLE_LOCK_MS, or the tab hidden longer than that → lock;
+ * - every HEARTBEAT_MS, if the user did anything (pointer/key) since the
+ *   last beat, `POST /security/lock/heartbeat` — the server locks the
+ *   session by itself once beats stop.
+ * Locking = `POST /security/lock/lock`, then `onLock()` (the page leaves
+ * for `/lock`, unmounting every chat). Heartbeats go out with the lock off
+ * too, so turning it on later doesn't find the session already expired.
+ * A 401 from either call means the device session is gone: `onSignedOut`.
+ */
 export function useAppLock(opts: {
 	token: string | null;
-	// `null` means "not known yet" (the first `/me` hasn't resolved) —
-	// treated as locked, same as `true`, so a fresh load never flashes
-	// the app open before the real value is in.
 	lockEnabled: boolean | null;
-	onForceLogout: () => void;
+	onLock: () => void;
+	onSignedOut: () => void;
 }) {
-	const { token, lockEnabled, onForceLogout } = opts;
-	const [locked, setLocked] = useState(lockEnabled ?? true);
-	const [attemptsRemaining, setAttemptsRemaining] = useState<number | null>(
-		null,
-	);
-	const [lockedUntil, setLockedUntil] = useState<number | null>(null);
-	const hiddenAtRef = useRef<number | null>(null);
-	const resolvedOnceRef = useRef(false);
-
+	const { token, lockEnabled, onLock, onSignedOut } = opts;
+	// Set the moment a lock starts, before the request resolves — the
+	// secret vault and dialogs clear on it right away.
+	const [locking, setLocking] = useState(false);
+	const lockingRef = useRef(false);
+	const onLockRef = useRef(onLock);
+	const onSignedOutRef = useRef(onSignedOut);
 	useEffect(() => {
-		if (lockEnabled === null) return;
-		if (!resolvedOnceRef.current) {
-			// First time the server's real value is known — adopt it
-			// outright (covers both "it was true all along" and "it was
-			// actually false", unlocking the fail-closed default).
-			resolvedOnceRef.current = true;
-			setLocked(lockEnabled);
-			return;
-		}
-		if (!lockEnabled) {
-			setLocked(false);
-			return;
-		}
-		// Already resolved once, and lockEnabled just flipped true (the
-		// user turned the lock on this session) — don't yank them straight
-		// into the lock screen they just set a passcode in.
-	}, [lockEnabled]);
+		onLockRef.current = onLock;
+		onSignedOutRef.current = onSignedOut;
+	}, [onLock, onSignedOut]);
 
-	useEffect(() => {
-		if (!lockEnabled) return;
-		let timer: ReturnType<typeof setTimeout> | null = null;
-		const resetTimer = () => {
-			if (timer) clearTimeout(timer);
-			timer = setTimeout(() => {
-				setLocked(true);
-			}, IDLE_LOCK_MS);
-		};
-		resetTimer();
-		window.addEventListener("pointerdown", resetTimer);
-		window.addEventListener("keydown", resetTimer);
-		return () => {
-			if (timer) clearTimeout(timer);
-			window.removeEventListener("pointerdown", resetTimer);
-			window.removeEventListener("keydown", resetTimer);
-		};
-	}, [lockEnabled]);
-
-	useEffect(() => {
-		if (!lockEnabled) return;
-		const onVisibilityChange = () => {
-			if (document.visibilityState === "hidden") {
-				hiddenAtRef.current = Date.now();
+	const lockNow = useCallback(async () => {
+		if (lockingRef.current) return;
+		lockingRef.current = true;
+		setLocking(true);
+		try {
+			if (token) await lockSession(token);
+		} catch (err) {
+			if (err instanceof ApiError && err.status === 401) {
+				onSignedOutRef.current();
 				return;
 			}
-			const hiddenAt = hiddenAtRef.current;
-			hiddenAtRef.current = null;
-			if (hiddenAt !== null && Date.now() - hiddenAt > IDLE_LOCK_MS) {
-				setLocked(true);
+			// Otherwise best effort: /lock locks the session again on
+			// arrival, and the server locks an idle session on its own.
+		}
+		onLockRef.current();
+	}, [token]);
+
+	// Heartbeat: only after user activity since the previous beat.
+	useEffect(() => {
+		if (!token) return;
+		// The first beat after load counts as active — the page was just
+		// opened, and with the lock off nothing else keeps the session warm.
+		let active = true;
+		const onActivity = () => {
+			active = true;
+		};
+		const beat = setInterval(() => {
+			if (!active) return;
+			active = false;
+			sendLockHeartbeat(token).catch((err: unknown) => {
+				if (!(err instanceof ApiError)) return;
+				// 423: the server already considers this session locked.
+				if (err.status === LOCKED_STATUS) void lockNow();
+				else if (err.status === 401) onSignedOutRef.current();
+			});
+		}, HEARTBEAT_MS);
+		window.addEventListener("pointerdown", onActivity);
+		window.addEventListener("keydown", onActivity);
+		return () => {
+			clearInterval(beat);
+			window.removeEventListener("pointerdown", onActivity);
+			window.removeEventListener("keydown", onActivity);
+		};
+	}, [token, lockNow]);
+
+	// Idle timer + hidden-tab timer (only with the lock on).
+	useEffect(() => {
+		if (!lockEnabled || !token) return;
+		let idleTimer: ReturnType<typeof setTimeout> | null = null;
+		let hiddenAt: number | null = null;
+		const resetIdle = () => {
+			if (idleTimer) clearTimeout(idleTimer);
+			idleTimer = setTimeout(() => void lockNow(), IDLE_LOCK_MS);
+		};
+		const onActivity = () => resetIdle();
+		const onVisibilityChange = () => {
+			if (document.visibilityState === "hidden") {
+				hiddenAt = Date.now();
+				return;
+			}
+			const since = hiddenAt;
+			hiddenAt = null;
+			if (since !== null && Date.now() - since > IDLE_LOCK_MS) {
+				void lockNow();
 			}
 		};
+		resetIdle();
+		window.addEventListener("pointerdown", onActivity);
+		window.addEventListener("keydown", onActivity);
 		document.addEventListener("visibilitychange", onVisibilityChange);
-		return () =>
+		return () => {
+			if (idleTimer) clearTimeout(idleTimer);
+			window.removeEventListener("pointerdown", onActivity);
+			window.removeEventListener("keydown", onActivity);
 			document.removeEventListener("visibilitychange", onVisibilityChange);
-	}, [lockEnabled]);
+		};
+	}, [lockEnabled, token, lockNow]);
 
-	const verify = useCallback(
-		async (passcode: string): Promise<LockOutcome> => {
-			try {
-				const outcome = await verifyLock(token ?? "", passcode);
-				if (outcome.ok) {
-					setLocked(false);
-					setAttemptsRemaining(null);
-					setLockedUntil(null);
-				} else if (outcome.reason === "wrong_passcode") {
-					setAttemptsRemaining(outcome.attemptsRemaining);
-				} else if (outcome.reason === "force_logout") {
-					onForceLogout();
-				} else {
-					setLockedUntil(Date.now() + outcome.retryAfterMs);
-				}
-				return outcome;
-			} catch (err) {
-				if (err instanceof ApiError && err.status === 400) {
-					// The lock was turned off server-side (another tab or
-					// device) while this one was still showing the lock
-					// screen — nothing left to verify against, so let the
-					// user back in rather than leave them stuck here.
-					setLocked(false);
-					return { ok: true };
-				}
-				throw err;
-			}
-		},
-		[token, onForceLogout],
-	);
-
-	return { locked, attemptsRemaining, lockedUntil, verify };
+	return { locking, lockNow };
 }

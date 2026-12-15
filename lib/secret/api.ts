@@ -4,6 +4,7 @@
 // endpoints that verify it server-side (create / rewrap).
 
 import { mediaUrl } from "@/lib/chat/api";
+import { reportStatus } from "@/lib/chat/lockSignal";
 
 const HTTP_URL =
 	process.env.NEXT_PUBLIC_GATEWAY_HTTP_URL ?? "http://127.0.0.1:8080";
@@ -36,6 +37,8 @@ async function request(
 			...headers,
 		},
 	});
+	// 401 here means "wrong account password", not "signed out".
+	reportStatus(res.status, false);
 	const text = await res.text();
 	if (!res.ok) {
 		throw new SecretApiError(res.status, text.trim());

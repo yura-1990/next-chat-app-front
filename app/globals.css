@@ -3007,111 +3007,8 @@ textarea:focus-visible {
 	cursor: pointer;
 }
 
-.lock-screen {
-	position: fixed;
-	inset: 0;
-	z-index: 50;
-	display: grid;
-	place-items: center;
-	padding: 24px;
-	background: rgb(10 16 14 / 72%);
-	backdrop-filter: blur(16px);
-}
-
-.lock-card {
-	width: min(340px, 100%);
-	padding: 32px 28px;
-	text-align: center;
-	background: var(--panel-raised);
-	border-radius: 14px;
-	box-shadow: var(--shadow);
-	position: relative;
-}
-
-.lock-heading {
-	margin: 0 0 4px;
-	font-size: calc(21px * var(--text-scale, 1));
-	font-weight: 700;
-}
-
-.lock-subheading {
-	margin: 0 0 20px;
-	color: var(--muted);
-	font-size: calc(12px * var(--text-scale, 1));
-}
-
-.lock-digits {
-	display: flex;
-	justify-content: center;
-	gap: 12px;
-	margin-bottom: 16px;
-}
-
-.lock-digits-shake {
-	animation: lock-shake 400ms ease;
-}
-
-@keyframes lock-shake {
-	25% {
-		transform: translateX(-6px);
-	}
-	75% {
-		transform: translateX(6px);
-	}
-}
-
-.lock-digit {
-	width: 44px;
-	height: 52px;
-	background: var(--panel-muted);
-	border: 1px solid var(--line);
-	border-radius: 8px;
-	transition: border-color 140ms ease;
-}
-
-.lock-digit-filled {
-	border-color: var(--accent);
-}
-
-.lock-hidden-input {
-	position: absolute;
-	opacity: 0;
-	width: 1px;
-	height: 1px;
-	pointer-events: none;
-}
-
-.lock-status {
-	margin: 0 0 14px;
-	color: var(--muted);
-	font-size: calc(12px * var(--text-scale, 1));
-}
-
-.lock-tamper-toast {
-	margin: 0 0 14px;
-	color: #c4453c;
-	font-size: calc(11px * var(--text-scale, 1));
-}
-
-.lock-actions {
-	display: flex;
-	justify-content: center;
-	gap: 16px;
-}
-
-.lock-forgot {
-	color: var(--accent);
-	background: none;
-	border: 0;
-	font-size: calc(12px * var(--text-scale, 1));
-	font-weight: 600;
-	cursor: pointer;
-}
-
 .modal-overlay {
 	position: absolute;
-	/* Above .lock-screen (z-index: 50) — the recovery dialog opens from
-	   inside the locked state and must render over it, not under it. */
 	z-index: 55;
 	inset: 0;
 	display: grid;
@@ -4967,4 +4864,438 @@ label.search-field input::placeholder {
 	font-size: calc(12px * var(--text-scale, 1));
 	font-weight: 600;
 	cursor: pointer;
+}
+
+/* ---------- App Lock: PIN boxes [•][•][•][_] ---------- */
+.pin-input {
+	position: relative;
+	display: flex;
+	justify-content: center;
+	margin: 4px auto 0;
+}
+
+/* The real field lies transparent over the boxes: taps land in it, the
+   mobile numeric keyboard opens, paste works. 16px avoids iOS zoom. */
+.pin-input-field {
+	position: absolute;
+	inset: 0;
+	z-index: 1;
+	width: 100%;
+	height: 100%;
+	padding: 0;
+	color: transparent;
+	caret-color: transparent;
+	font-size: 16px;
+	background: transparent;
+	border: 0;
+	outline: none;
+	opacity: 0;
+	cursor: pointer;
+}
+
+.modal-card .pin-input-field {
+	padding: 0;
+	background: transparent;
+	border: 0;
+}
+
+.pin-input-boxes {
+	display: flex;
+	gap: 12px;
+}
+
+.pin-input-box {
+	position: relative;
+	display: grid;
+	width: 52px;
+	height: 60px;
+	place-items: center;
+	background: var(--panel-muted);
+	border: 1.5px solid var(--line);
+	border-radius: 14px;
+	transition:
+		border-color 160ms ease,
+		box-shadow 160ms ease,
+		background 160ms ease;
+}
+
+.pin-input-box.is-filled {
+	background: color-mix(in srgb, var(--accent-wash) 45%, var(--panel-muted));
+	border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+}
+
+.pin-input-box.is-active {
+	border-color: var(--accent);
+	box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
+.pin-input-dot {
+	width: 13px;
+	height: 13px;
+	background: var(--ink);
+	border-radius: 50%;
+	animation: pin-dot-pop 180ms cubic-bezier(0.3, 1.6, 0.5, 1) both;
+}
+
+.pin-input-caret {
+	width: 2px;
+	height: 24px;
+	background: var(--accent);
+	border-radius: 1px;
+	animation: pin-caret-blink 1s steps(1) infinite;
+}
+
+.pin-input.is-error .pin-input-boxes {
+	animation: pin-row-shake 400ms ease;
+}
+
+.pin-input.is-error .pin-input-box {
+	background: color-mix(in srgb, #e5484d 14%, var(--panel-muted));
+	border-color: #e5484d;
+	box-shadow: 0 0 0 4px rgb(229 72 77 / 18%);
+}
+
+.pin-input.is-success .pin-input-box {
+	background: color-mix(in srgb, #2fa86b 16%, var(--panel-muted));
+	border-color: #2fa86b;
+	box-shadow: 0 0 0 4px rgb(47 168 107 / 18%);
+}
+
+.pin-input.is-success .pin-input-dot {
+	background: #2fa86b;
+}
+
+@keyframes pin-dot-pop {
+	from {
+		transform: scale(0);
+	}
+	to {
+		transform: scale(1);
+	}
+}
+
+@keyframes pin-caret-blink {
+	50% {
+		opacity: 0;
+	}
+}
+
+@keyframes pin-row-shake {
+	15%,
+	55% {
+		transform: translateX(-8px);
+	}
+	35%,
+	75% {
+		transform: translateX(8px);
+	}
+	90% {
+		transform: translateX(-3px);
+	}
+}
+
+/* ---------- App Lock: Settings dialog ---------- */
+.modal-card.pin-dialog.lock-dialog {
+	position: relative;
+	overflow: hidden;
+}
+
+.lock-step {
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	animation: lock-step-in 220ms cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+
+@keyframes lock-step-in {
+	from {
+		opacity: 0;
+		transform: translateX(18px);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+.pin-dialog-icon.lock-badge {
+	transform: none;
+}
+
+.lock-dialog-back {
+	position: absolute;
+	top: 12px;
+	left: 12px;
+	z-index: 2;
+}
+
+.lock-step-error {
+	min-height: 1.4em;
+	margin: 10px 0 0;
+	color: #e5484d;
+	font-size: calc(12px * var(--text-scale, 1));
+}
+
+.lock-info-list {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	margin: 0;
+	padding: 12px 14px;
+	text-align: left;
+	list-style: none;
+	background: var(--panel-muted);
+	border: 1px solid var(--line);
+	border-radius: 14px;
+}
+
+.lock-info-list li {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	color: var(--ink);
+	font-size: calc(12.5px * var(--text-scale, 1));
+	line-height: 1.45;
+}
+
+.lock-info-icon {
+	flex: 0 0 auto;
+	margin-top: 1px;
+	color: var(--accent);
+}
+
+.lock-info-actions {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.pin-dialog-actions.lock-single-action {
+	grid-template-columns: 1fr;
+}
+
+.lock-forgot-form {
+	text-align: left;
+}
+
+.lock-forgot-form .pin-dialog-title,
+.lock-forgot-form .pin-dialog-desc,
+.lock-forgot-form .lock-step-error {
+	text-align: center;
+}
+
+.lock-forgot-form .auth-field input {
+	width: 100%;
+}
+
+/* ---------- App Lock: /lock page ---------- */
+.lock-page {
+	position: relative;
+	display: flex;
+	min-height: 100dvh;
+	flex: 1;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 28px;
+	padding: 32px 16px;
+	overflow: hidden;
+	color: var(--ink);
+	background: var(--page);
+}
+
+.lock-page-bg {
+	position: absolute;
+	inset: 0;
+	overflow: hidden;
+	pointer-events: none;
+}
+
+.lock-blob {
+	position: absolute;
+	width: 52vmax;
+	height: 52vmax;
+	border-radius: 50%;
+	filter: blur(70px);
+	opacity: 0.55;
+	will-change: transform;
+}
+
+.lock-blob-a {
+	top: -18vmax;
+	left: -14vmax;
+	background: radial-gradient(circle, var(--accent) 0%, transparent 65%);
+	animation: lock-drift-a 26s ease-in-out infinite alternate;
+}
+
+.lock-blob-b {
+	right: -16vmax;
+	bottom: -20vmax;
+	background: radial-gradient(circle, #8d7bd8 0%, transparent 65%);
+	animation: lock-drift-b 32s ease-in-out infinite alternate;
+}
+
+.lock-blob-c {
+	top: 30%;
+	left: 40%;
+	width: 40vmax;
+	height: 40vmax;
+	background: radial-gradient(circle, #e9a07d 0%, transparent 65%);
+	opacity: 0.35;
+	animation: lock-drift-c 38s ease-in-out infinite alternate;
+}
+
+:root[data-theme="dark"] .lock-blob {
+	opacity: 0.32;
+}
+
+:root[data-theme="dark"] .lock-blob-c {
+	opacity: 0.2;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root[data-theme="system"] .lock-blob {
+		opacity: 0.32;
+	}
+	:root[data-theme="system"] .lock-blob-c {
+		opacity: 0.2;
+	}
+}
+
+@keyframes lock-drift-a {
+	to {
+		transform: translate(18vmax, 12vmax) scale(1.15);
+	}
+}
+
+@keyframes lock-drift-b {
+	to {
+		transform: translate(-16vmax, -10vmax) scale(0.9);
+	}
+}
+
+@keyframes lock-drift-c {
+	to {
+		transform: translate(-22vmax, 14vmax) scale(1.2);
+	}
+}
+
+.lock-clock {
+	position: relative;
+	text-align: center;
+}
+
+.lock-clock-time {
+	display: block;
+	font-size: clamp(56px, 12vw, 92px);
+	font-weight: 300;
+	font-variant-numeric: tabular-nums;
+	letter-spacing: -0.02em;
+	line-height: 1;
+}
+
+.lock-clock-date {
+	margin: 10px 0 0;
+	color: var(--muted);
+	font-size: calc(15px * var(--text-scale, 1));
+	font-weight: 500;
+	text-transform: capitalize;
+}
+
+.lock-glass {
+	position: relative;
+	width: min(360px, 100%);
+	padding: 28px 24px 22px;
+	text-align: center;
+	background: color-mix(in srgb, var(--panel-raised) 62%, transparent);
+	border: 1px solid color-mix(in srgb, var(--line) 70%, rgb(255 255 255 / 30%));
+	border-radius: 24px;
+	box-shadow: var(--shadow);
+	backdrop-filter: blur(22px) saturate(1.3);
+	-webkit-backdrop-filter: blur(22px) saturate(1.3);
+}
+
+.lock-avatar-wrap {
+	display: flex;
+	justify-content: center;
+	margin-bottom: 12px;
+}
+
+.lock-avatar {
+	display: grid;
+	width: 72px;
+	height: 72px;
+	place-items: center;
+	color: #fff;
+	font-size: calc(24px * var(--text-scale, 1));
+	font-weight: 700;
+	object-fit: cover;
+	border-radius: 50%;
+	box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+}
+
+.lock-name {
+	margin: 0;
+	font-size: calc(18px * var(--text-scale, 1));
+	font-weight: 700;
+}
+
+.lock-hint {
+	margin: 4px 0 18px;
+	color: var(--muted);
+	font-size: calc(13px * var(--text-scale, 1));
+}
+
+.lock-status {
+	min-height: 1.4em;
+	margin: 12px 0 4px;
+	color: #e5484d;
+	font-size: calc(12.5px * var(--text-scale, 1));
+}
+
+.lock-links {
+	display: flex;
+	justify-content: center;
+	gap: 18px;
+	margin-top: 6px;
+}
+
+.lock-link {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 6px 4px;
+	color: var(--accent);
+	font-size: calc(13px * var(--text-scale, 1));
+	font-weight: 600;
+	background: none;
+	border: 0;
+	cursor: pointer;
+}
+
+.lock-link-muted {
+	color: var(--muted);
+}
+
+.lock-link:hover {
+	text-decoration: underline;
+}
+
+.lock-link:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+	border-radius: 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.pin-input-dot,
+	.pin-input-caret,
+	.pin-input.is-error .pin-input-boxes,
+	.lock-step,
+	.lock-blob {
+		animation: none;
+	}
+	.pin-input-box {
+		transition: none;
+	}
 }

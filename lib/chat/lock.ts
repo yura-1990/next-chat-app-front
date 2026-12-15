@@ -1,3 +1,5 @@
+import { reportStatus } from "@/lib/chat/lockSignal";
+
 const HTTP_URL =
 	process.env.NEXT_PUBLIC_GATEWAY_HTTP_URL ?? "http://127.0.0.1:8080";
 
@@ -23,6 +25,8 @@ async function request(
 			...headers,
 		},
 	});
+	// The lock screens handle their own 401s; only 423 is broadcast.
+	reportStatus(res.status, false);
 	const text = await res.text();
 	const body = text ? safeJsonParse(text) : null;
 	if (!res.ok) {
@@ -55,7 +59,9 @@ function toLockOutcome(raw: {
 	retry_after_ms?: number;
 }): LockOutcome {
 	if (raw.ok) return { ok: true };
-	if (raw.reason === "wrong_passcode") {
+	// `wrong_credentials` is reset-with-password's "wrong username or
+	// password" — same counter, same shape.
+	if (raw.reason === "wrong_passcode" || raw.reason === "wrong_credentials") {
 		return {
 			ok: false,
 			reason: "wrong_passcode",
@@ -112,39 +118,54 @@ export async function disableLock(
 	return toLockOutcome(body);
 }
 
-// The backend requires and verifies `current_passcode` through the same
-// shared attempt counter as `/verify`/`/disable` whenever the lock is
-// already on — otherwise a bearer token alone could repoint the recovery
-// email without ever guessing the passcode.
-export async function setRecoveryEmail(
-	token: string,
-	email: string,
-	currentPasscode?: string,
-): Promise<LockOutcome> {
-	const body = (await request("/account/email", {
-		method: "PATCH",
-		token,
-		body: JSON.stringify({
-			email,
-			current_passcode: currentPasscode ?? null,
-		}),
-	})) as Parameters<typeof toLockOutcome>[0];
-	return toLockOutcome(body);
+/** `POST /security/lock/lock` — locks this device session server-side. */
+export async function lockSession(token: string): Promise<void> {
+	await request("/security/lock/lock", { method: "POST", token });
 }
 
-export async function requestLockRecovery(email: string): Promise<void> {
-	await request("/security/lock/recovery/request", {
-		method: "POST",
-		body: JSON.stringify({ email }),
-	});
+/**
+ * `POST /security/lock/heartbeat` — keeps an unlocked session unlocked
+ * for another idle window. Throws `ApiError` 423 when it is already locked.
+ */
+export async function sendLockHeartbeat(token: string): Promise<void> {
+	await request("/security/lock/heartbeat", { method: "POST", token });
 }
 
-export async function confirmLockRecovery(
+/**
+ * Forgot PIN: `POST /security/lock/reset-with-password`. The account's
+ * username + password stand in for the old PIN; failures share the PIN's
+ * attempt counter and come back in the same shape as `/verify`. Success is
+ * 204 (no body), which also unlocks this session server-side.
+ */
+export async function resetLockWithPassword(
 	token: string,
+	username: string,
+	password: string,
 	newPasscode: string,
-): Promise<void> {
-	await request("/security/lock/recovery/confirm", {
-		method: "POST",
-		body: JSON.stringify({ token, new_passcode: newPasscode }),
-	});
+): Promise<LockOutcome> {
+	let body: unknown;
+	try {
+		body = await request("/security/lock/reset-with-password", {
+			method: "POST",
+			token,
+			body: JSON.stringify({ username, password, new_passcode: newPasscode }),
+		});
+	} catch (err) {
+		// Tolerate the failure shape arriving with a non-2xx status too.
+		const parsed =
+			err instanceof ApiError ? safeJsonParse(err.message) : undefined;
+		if (isOutcomeBody(parsed)) return toLockOutcome(parsed);
+		throw err;
+	}
+	return isOutcomeBody(body) ? toLockOutcome(body) : { ok: true };
+}
+
+function isOutcomeBody(
+	value: unknown,
+): value is Parameters<typeof toLockOutcome>[0] {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		typeof (value as { ok?: unknown }).ok === "boolean"
+	);
 }

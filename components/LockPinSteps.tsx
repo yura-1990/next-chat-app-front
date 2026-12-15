@@ -1,0 +1,282 @@
+"use client";
+
+import { KeyRound, Lock } from "lucide-react";
+import type { ReactNode } from "react";
+import { useState } from "react";
+import { PinInput } from "@/components/PinInput";
+import {
+	ApiError,
+	type LockOutcome,
+	resetLockWithPassword,
+} from "@/lib/chat/lock";
+
+export const GENERIC_LOCK_ERROR = "Something went wrong — try again.";
+
+/** How long the boxes stay green before the flow moves on. */
+export const PIN_SUCCESS_MS = 280;
+
+export function pause(ms: number): Promise<void> {
+	return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Copy for a failed passcode / password check. */
+export function describeLockOutcome(
+	outcome: Exclude<LockOutcome, { ok: true }>,
+	what = "PIN",
+): string {
+	if (outcome.reason === "wrong_passcode") {
+		const left = outcome.attemptsRemaining;
+		return `Wrong ${what} — ${left} ${left === 1 ? "attempt" : "attempts"} left.`;
+	}
+	if (outcome.reason === "locked_out") {
+		return `Too many attempts — try again in ${Math.ceil(outcome.retryAfterMs / 1000)}s.`;
+	}
+	return "Too many attempts — please sign in again.";
+}
+
+/** Round accent badge on top of every lock screen/step. */
+export function LockBadge({ icon }: { icon?: ReactNode }) {
+	return (
+		<div className="pin-dialog-icon lock-badge" aria-hidden="true">
+			{icon ?? <Lock size={22} strokeWidth={2.2} />}
+		</div>
+	);
+}
+
+/**
+ * One "enter 4 digits" step: badge, title, one-line hint, the PIN boxes
+ * and an error line. Give each step its own `key` so it remounts — that
+ * resets the boxes and plays the step's slide-in.
+ */
+export function PinStep({
+	title,
+	desc,
+	error,
+	errorKey,
+	success = false,
+	busy,
+	onComplete,
+}: {
+	title: string;
+	desc: string;
+	error: string | null;
+	/** Bumped on every failure, so the boxes shake and clear. */
+	errorKey: number;
+	success?: boolean;
+	busy: boolean;
+	onComplete: (pin: string) => void;
+}) {
+	return (
+		<div className="lock-step">
+			<LockBadge />
+			<h2 className="pin-dialog-title">{title}</h2>
+			<p className="pin-dialog-desc">{desc}</p>
+			<PinInput
+				label={title}
+				error={errorKey}
+				success={success}
+				disabled={busy || success}
+				onComplete={onComplete}
+			/>
+			<p className="lock-step-error" role="alert">
+				{error ?? ""}
+			</p>
+		</div>
+	);
+}
+
+type ForgotStep = "account" | "new" | "confirm";
+
+/**
+ * Forgot PIN: account username + password stand in for the old PIN, then
+ * New PIN → Confirm, then `POST /security/lock/reset-with-password`.
+ * Shared by the Settings dialog and the /lock page.
+ */
+export function ForgotPinFlow({
+	token,
+	onDone,
+	onForceLogout,
+	onCancel,
+	cancelLabel = "Back",
+}: {
+	token: string;
+	onDone: () => void;
+	onForceLogout: () => void;
+	onCancel: () => void;
+	cancelLabel?: string;
+}) {
+	const [step, setStep] = useState<ForgotStep>("account");
+	const [username, setUsername] = useState("");
+	const [password, setPassword] = useState("");
+	const [newPin, setNewPin] = useState("");
+	const [error, setError] = useState<string | null>(null);
+	const [errorKey, setErrorKey] = useState(0);
+	const [busy, setBusy] = useState(false);
+	const [success, setSuccess] = useState(false);
+
+	function fail(message: string) {
+		setError(message);
+		setErrorKey((key) => key + 1);
+	}
+
+	function go(next: ForgotStep) {
+		setError(null);
+		setErrorKey(0);
+		setSuccess(false);
+		setStep(next);
+	}
+
+	async function acceptNew(pin: string) {
+		setNewPin(pin);
+		setSuccess(true);
+		await pause(PIN_SUCCESS_MS);
+		go("confirm");
+	}
+
+	async function submit(confirmPin: string) {
+		if (confirmPin !== newPin) {
+			setNewPin("");
+			setStep("new");
+			fail("PINs don't match — enter the new PIN again.");
+			return;
+		}
+		setBusy(true);
+		setError(null);
+		try {
+			const outcome = await resetLockWithPassword(
+				token,
+				username.trim(),
+				password,
+				newPin,
+			);
+			if (outcome.ok) {
+				setSuccess(true);
+				await pause(PIN_SUCCESS_MS);
+				onDone();
+				return;
+			}
+			if (outcome.reason === "force_logout") {
+				onForceLogout();
+				return;
+			}
+			setPassword("");
+			setNewPin("");
+			setStep("account");
+			fail(describeLockOutcome(outcome, "username or password"));
+		} catch (err) {
+			if (err instanceof ApiError && err.status === 401) {
+				// The device session is gone server-side — sign in again.
+				onForceLogout();
+				return;
+			}
+			setNewPin("");
+			setStep("account");
+			fail(
+				err instanceof ApiError && err.message
+					? err.message
+					: GENERIC_LOCK_ERROR,
+			);
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	if (step === "account") {
+		return (
+			<form
+				key="account"
+				className="lock-step lock-forgot-form"
+				onSubmit={(event) => {
+					event.preventDefault();
+					if (!username.trim() || !password) {
+						fail("Enter your username and password.");
+						return;
+					}
+					go("new");
+				}}
+			>
+				<LockBadge icon={<KeyRound size={22} strokeWidth={2.2} />} />
+				<h2 className="pin-dialog-title">Forgot PIN?</h2>
+				<p className="pin-dialog-desc">
+					Sign in with your account to set a new PIN.
+				</p>
+				<div className="auth-field">
+					<label htmlFor="lock-forgot-username">Username</label>
+					<input
+						id="lock-forgot-username"
+						autoComplete="username"
+						value={username}
+						onChange={(event) => setUsername(event.target.value)}
+						// biome-ignore lint/a11y/noAutofocus: first field of a step the user just opened
+						autoFocus
+					/>
+				</div>
+				<div className="auth-field">
+					<label htmlFor="lock-forgot-password">Password</label>
+					<input
+						id="lock-forgot-password"
+						type="password"
+						autoComplete="current-password"
+						value={password}
+						onChange={(event) => setPassword(event.target.value)}
+					/>
+				</div>
+				<p className="lock-step-error" role="alert">
+					{error ?? ""}
+				</p>
+				<div className="pin-dialog-actions">
+					<button
+						type="button"
+						className="pin-dialog-cancel"
+						onClick={onCancel}
+					>
+						{cancelLabel}
+					</button>
+					<button type="submit" className="pin-dialog-confirm">
+						Continue
+					</button>
+				</div>
+			</form>
+		);
+	}
+
+	return (
+		<>
+			{step === "new" ? (
+				<PinStep
+					key="new"
+					title="New PIN"
+					desc="Enter a new PIN"
+					error={error}
+					errorKey={errorKey}
+					success={success}
+					busy={busy}
+					onComplete={(pin) => void acceptNew(pin)}
+				/>
+			) : (
+				<PinStep
+					key="confirm"
+					title="Confirm PIN"
+					desc="Repeat the PIN"
+					error={error}
+					errorKey={errorKey}
+					success={success}
+					busy={busy}
+					onComplete={(pin) => void submit(pin)}
+				/>
+			)}
+			<div className="pin-dialog-actions lock-single-action">
+				<button
+					type="button"
+					className="pin-dialog-cancel"
+					onClick={() => {
+						setNewPin("");
+						go("account");
+					}}
+				>
+					Back
+				</button>
+			</div>
+		</>
+	);
+}

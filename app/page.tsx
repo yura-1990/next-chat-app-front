@@ -66,6 +66,7 @@ import {
 	VolumeX,
 	X,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import {
 	type ChangeEvent,
 	type FormEvent,
@@ -89,8 +90,6 @@ import { DeleteMessageDialog } from "@/components/DeleteMessageDialog";
 import { EmojiGifPicker } from "@/components/EmojiGifPicker";
 import { ForwardDialog } from "@/components/ForwardDialog";
 import { LanguageDialog } from "@/components/LanguageDialog";
-import { LockRecoveryDialog } from "@/components/LockRecoveryDialog";
-import { LockScreen } from "@/components/LockScreen";
 import { LockSetupDialog } from "@/components/LockSetupDialog";
 import { MediaLightbox } from "@/components/MediaLightbox";
 import { PinMessageDialog } from "@/components/PinMessageDialog";
@@ -112,20 +111,29 @@ import {
 	type AccentColor,
 } from "@/lib/chat/accentColors";
 import {
+	ApiError,
 	type ChannelPreview,
 	type GroupMember,
+	getMe,
 	type LinkPreview,
 	listGroupMembers,
 	type MediaUploadKind,
 	mediaUrl,
 } from "@/lib/chat/api";
 import type { GifResult } from "@/lib/chat/giphy";
+import { setOnLocked, setOnUnauthorized } from "@/lib/chat/lockSignal";
 import {
 	avatarForUsername,
 	colorForUsername,
 	formatDuration,
 	formatFileSize,
 } from "@/lib/chat/presentation";
+import {
+	clearSession,
+	loadSession,
+	setSignInNotice,
+	takeSignInNotice,
+} from "@/lib/chat/session";
 import {
 	playNotificationSound,
 	SOUND_THEME_LABELS,
@@ -1540,7 +1548,110 @@ const SIDEBAR_MAX_WIDTH = 480;
 const SIDEBAR_DEFAULT_WIDTH = 326;
 const SIDEBAR_COLLAPSE_THRESHOLD = 110;
 
+/**
+ * App Lock v2 gate for "/". Before any chat renders, asks `/me` whether
+ * this device session is locked and, if so, goes to `/lock` instead. Any
+ * 423 from the API while the chats are open (lockSignal) does the same.
+ *
+ * With `cacheComponents`, Next hides a route it navigates away from (React
+ * Activity) instead of unmounting it — so the gate drops back to
+ * "checking" before leaving and whenever it is hidden, which unmounts
+ * ChatApp and with it every chat, message and secret key held in memory.
+ * Effects re-run when the route is shown again, so coming back from
+ * `/lock` re-checks from scratch.
+ */
 export default function Home() {
+	const router = useRouter();
+	const [phase, setPhase] = useState<"checking" | "open">("checking");
+	// Bumped to run the check again (after a forced sign-out).
+	const [checkRun, setCheckRun] = useState(0);
+	// "Please sign in again" for the login screen, when that's why it shows.
+	const [signInNotice, setSignInNoticeState] = useState<string | null>(null);
+
+	useLayoutEffect(() => () => setPhase("checking"), []);
+
+	const goToLock = useCallback(() => {
+		setPhase("checking");
+		router.replace("/lock");
+	}, [router]);
+
+	// The server no longer accepts this token (expired, pre-v2 token with
+	// the lock on, or a device session dropped after too many attempts).
+	const signedOut = useCallback(() => {
+		clearSession();
+		setSignInNotice("Please sign in again.");
+		setPhase("checking");
+		setCheckRun((run) => run + 1);
+	}, []);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: checkRun re-runs the check on purpose
+	useEffect(() => {
+		let cancelled = false;
+		let retry: ReturnType<typeof setTimeout> | null = null;
+		const check = async () => {
+			const stored = loadSession();
+			if (!stored) {
+				// Signed out: ChatApp shows the login screen.
+				const notice = takeSignInNotice();
+				if (notice) setSignInNoticeState(notice);
+				setPhase("open");
+				return;
+			}
+			setSignInNoticeState(null);
+			try {
+				const me = await getMe(stored.token);
+				if (cancelled) return;
+				if (me.lockEnabled && me.sessionLocked) goToLock();
+				else setPhase("open");
+			} catch (err) {
+				if (cancelled) return;
+				if (err instanceof ApiError && err.status === 401) {
+					// Expired token — back to the login screen.
+					clearSession();
+					setPhase("open");
+				} else if (err instanceof ApiError && err.status === 423) {
+					goToLock();
+				} else {
+					// Network trouble: stay closed and try again.
+					retry = setTimeout(() => void check(), 3000);
+				}
+			}
+		};
+		void check();
+		return () => {
+			cancelled = true;
+			if (retry) clearTimeout(retry);
+		};
+	}, [goToLock, checkRun]);
+
+	useEffect(() => {
+		if (phase !== "open") return;
+		const offLocked = setOnLocked(goToLock);
+		const offUnauthorized = setOnUnauthorized(signedOut);
+		return () => {
+			offLocked();
+			offUnauthorized();
+		};
+	}, [phase, goToLock, signedOut]);
+
+	return phase === "open" ? (
+		<ChatApp
+			onLocked={goToLock}
+			onSignedOut={signedOut}
+			signInNotice={signInNotice}
+		/>
+	) : null;
+}
+
+function ChatApp({
+	onLocked,
+	onSignedOut,
+	signInNotice,
+}: {
+	onLocked: () => void;
+	onSignedOut: () => void;
+	signInNotice: string | null;
+}) {
 	// Breaks the session <-> secret vault cycle: the session routes secret
 	// traffic through this ref, which is filled once both hooks have run.
 	const secretRouterRef = useRef<SecretRouter | null>(null);
@@ -1548,7 +1659,8 @@ export default function Home() {
 	const lock = useAppLock({
 		token: session.session?.token ?? null,
 		lockEnabled: session.myProfile.lockEnabled,
-		onForceLogout: session.logout,
+		onLock: onLocked,
+		onSignedOut,
 	});
 	// The secret chat on screen; while set, SecretChatScreen replaces the
 	// main chat area.
@@ -1570,16 +1682,17 @@ export default function Home() {
 		openSettings?: boolean;
 	} | null>(null);
 	const secretOpeningRef = useRef(false);
-	// App Lock unmounts the app; don't bring stale Secret Chat dialogs back
-	// on unlock (the vault itself locks too, see useSecretChat).
+	// Locking leaves for /lock, which unmounts all of this; clear the
+	// Secret Chat screens the moment it starts (the vault locks too, see
+	// useSecretChat) so nothing secret is on screen while the request runs.
 	useEffect(() => {
-		if (!lock.locked) return;
+		if (!lock.locking) return;
 		setOpenSecretChatId(null);
 		setSecretPanelOpen(false);
 		setSecretPasswordDialog(null);
 		setSecretNotice(null);
 		setPinning(null);
-	}, [lock.locked]);
+	}, [lock.locking]);
 	// Logout / account switch: nothing secret stays on screen.
 	const secretUserId = session.session?.userId ?? null;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reset on user change only
@@ -1592,7 +1705,7 @@ export default function Home() {
 	const secret = useSecretChat({
 		token: session.session?.token ?? null,
 		userId: session.session?.userId ?? null,
-		appLocked: lock.locked,
+		appLocked: lock.locking,
 		sendCiphertext: session.sendSecretText,
 		editCiphertext: session.editSecretText,
 		soundTheme: session.soundTheme,
@@ -1690,7 +1803,6 @@ export default function Home() {
 	const [languageDialogOpen, setLanguageDialogOpen] = useState(false);
 	const [accountDialogOpen, setAccountDialogOpen] = useState(false);
 	const [lockDialogOpen, setLockDialogOpen] = useState(false);
-	const [lockRecoveryOpen, setLockRecoveryOpen] = useState(false);
 	const [avatarCarouselMediaId, setAvatarCarouselMediaId] = useState<
 		string | null
 	>(null);
@@ -3192,37 +3304,10 @@ export default function Home() {
 		return (
 			<AuthScreen
 				busy={session.authBusy}
-				error={session.authError}
+				error={session.authError ?? signInNotice}
 				onRegister={session.register}
 				onLogin={session.login}
 			/>
-		);
-	}
-
-	// Lock state not resolved yet (first `/me` hasn't come back) — render
-	// nothing rather than either the chat UI or a passcode prompt the user
-	// may never have set.
-	if (session.myProfile.lockEnabled === null) {
-		return null;
-	}
-
-	if (lock.locked) {
-		return (
-			<>
-				<LockScreen
-					attemptsRemaining={lock.attemptsRemaining}
-					lockedUntil={lock.lockedUntil}
-					onSubmit={lock.verify}
-					onForgotPasscode={() => setLockRecoveryOpen(true)}
-					onLogout={session.logout}
-				/>
-				{lockRecoveryOpen && (
-					<LockRecoveryDialog
-						onDone={() => setLockRecoveryOpen(false)}
-						onClose={() => setLockRecoveryOpen(false)}
-					/>
-				)}
-			</>
 		);
 	}
 
@@ -3362,6 +3447,17 @@ export default function Home() {
 					>
 						<Languages size={19} />
 					</button>
+					{session.myProfile.lockEnabled ? (
+						<button
+							type="button"
+							className="icon-button"
+							onClick={() => void lock.lockNow()}
+							aria-label="Lock now"
+							title="Lock now"
+						>
+							<Lock size={19} />
+						</button>
+					) : null}
 					<button
 						type="button"
 						className="icon-button"
@@ -5480,7 +5576,6 @@ export default function Home() {
 				<LockSetupDialog
 					token={me.token}
 					lockEnabled={session.myProfile.lockEnabled ?? false}
-					email={session.myProfile.email}
 					onChanged={() => void session.refreshMyProfile()}
 					onForceLogout={session.logout}
 					onClose={() => setLockDialogOpen(false)}

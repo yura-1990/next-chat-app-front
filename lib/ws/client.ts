@@ -1,4 +1,8 @@
+import { LOCKED_STATUS, reportStatus } from "@/lib/chat/lockSignal";
 import { Envelope, Op } from "@/lib/proto/chat";
+
+/** Close code the gateway uses for a device session App Lock has locked. */
+export const WS_CLOSE_LOCKED = 4423;
 
 type EnvelopePayload = Envelope["payload"];
 
@@ -191,8 +195,16 @@ export class GatewayClient {
 			for (const listener of this.listeners) listener(envelope);
 		});
 
-		socket.addEventListener("close", () => {
+		socket.addEventListener("close", (event) => {
 			this.stopHeartbeat();
+			if (event.code === WS_CLOSE_LOCKED) {
+				// Locked by App Lock: reconnecting can't succeed until the
+				// PIN is entered on /lock, so stop here and send the user there.
+				this.closedByUser = true;
+				this.opts.onClose?.();
+				reportStatus(LOCKED_STATUS);
+				return;
+			}
 			this.opts.onClose?.();
 			if (!this.closedByUser) this.scheduleReconnect();
 		});
