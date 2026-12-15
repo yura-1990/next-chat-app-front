@@ -140,18 +140,47 @@ export async function sendLockHeartbeat(token: string): Promise<void> {
  * attempt counter and come back in the same shape as `/verify`. Success is
  * 204 (no body), which also unlocks this session server-side.
  */
+/**
+ * Body for reset-with-password. Without `newPasscode` the key is left out
+ * entirely: the server then only checks username + password (same
+ * outcomes, nothing changes) — the "verify credentials first" call.
+ */
+export function resetWithPasswordBody(
+	username: string,
+	password: string,
+	newPasscode?: string,
+): string {
+	return JSON.stringify(
+		newPasscode === undefined
+			? { username, password }
+			: { username, password, new_passcode: newPasscode },
+	);
+}
+
+/**
+ * Forgot passcode, step 1: check the account username + password without
+ * changing anything. Failures count against the same attempt limit.
+ */
+export function checkLockCredentials(
+	token: string,
+	username: string,
+	password: string,
+): Promise<LockOutcome> {
+	return resetLockWithPassword(token, username, password);
+}
+
 export async function resetLockWithPassword(
 	token: string,
 	username: string,
 	password: string,
-	newPasscode: string,
+	newPasscode?: string,
 ): Promise<LockOutcome> {
 	let body: unknown;
 	try {
 		body = await request("/security/lock/reset-with-password", {
 			method: "POST",
 			token,
-			body: JSON.stringify({ username, password, new_passcode: newPasscode }),
+			body: resetWithPasswordBody(username, password, newPasscode),
 		});
 	} catch (err) {
 		// Tolerate the failure shape arriving with a non-2xx status too.

@@ -6,8 +6,11 @@ import {
 	describeLockError,
 	describeLockOutcome,
 	ForgotAccountStep,
+	type ForgotNotice,
+	forgotNoticeFor,
 	GENERIC_LOCK_ERROR,
 	LockBadge,
+	type LockCredentials,
 	lockoutMessage,
 	useLockoutSeconds,
 } from "@/components/LockPinSteps";
@@ -40,14 +43,15 @@ type Props = {
 
 /**
  * Which screen the dialog shows:
- * - `set`:      Passcode + Repeat passcode on one screen → POST setup
- *               (lock off), or → POST reset-with-password (after Forgot)
+ * - `off`:      App Lock switch (off) — flipping it on goes to `set`
+ * - `set`:      Passcode + Repeat passcode on one screen → POST setup, or
+ *               (after Forgot) → POST reset-with-password
  * - `autolock`: right after turning the lock on — the auto-lock timer
  * - `on`:       App Lock switch (on) + auto-lock row
- * - `off`:      switch flipped off — current passcode → POST disable
- * - `forgot`:   username + password, then `set` in reset mode
+ * - `disable`:  switch flipped off — current passcode → POST disable
+ * - `forgot`:   username + password, checked first, then `set` (reset)
  */
-type View = "set" | "autolock" | "on" | "off" | "forgot";
+type View = "off" | "set" | "autolock" | "on" | "disable" | "forgot";
 
 export function LockSetupDialog({
 	token,
@@ -57,19 +61,13 @@ export function LockSetupDialog({
 	onForceLogout,
 	onClose,
 }: Props) {
-	const [view, setView] = useState<View>(lockEnabled ? "on" : "set");
-	// Account credentials from the Forgot step, sent with the new passcode.
-	const [credentials, setCredentials] = useState<{
-		username: string;
-		password: string;
-	} | null>(null);
-	// The off → set transition after a disable shows this note.
-	const [justTurnedOff, setJustTurnedOff] = useState(false);
-	// Why the reset sent the user back to the username + password step.
-	const [forgotNotice, setForgotNotice] = useState<{
-		message: string | null;
-		lockedUntil: number | null;
-	} | null>(null);
+	const [view, setView] = useState<View>(lockEnabled ? "on" : "off");
+	// Checked account credentials from the Forgot step, sent with the new
+	// passcode. Component state only: dropped on cancel and on unmount.
+	const [credentials, setCredentials] = useState<LockCredentials | null>(null);
+	// Why the final reset sent the user back to the account step.
+	const [forgotNotice, setForgotNotice] = useState<ForgotNotice | null>(null);
+	const [forgotRun, setForgotRun] = useState(0);
 
 	useEffect(() => {
 		function onKeyDown(event: KeyboardEvent) {
@@ -79,13 +77,61 @@ export function LockSetupDialog({
 		return () => window.removeEventListener("keydown", onKeyDown);
 	}, [onClose]);
 
+	function backToOn() {
+		setCredentials(null);
+		setForgotNotice(null);
+		setView("on");
+	}
+
 	let body: ReactNode;
-	if (view === "set") {
+	if (view === "off" || view === "on") {
+		const on = view === "on";
+		body = (
+			<div className="lock-step" key={view}>
+				<LockBadge />
+				<h2 className="pin-dialog-title">App Lock</h2>
+				<p className="pin-dialog-desc">
+					{on
+						? "A passcode is needed to open Connect."
+						: "Lock Connect with a passcode."}
+				</p>
+				<div className="lock-info-actions">
+					<button
+						type="button"
+						role="switch"
+						aria-checked={on}
+						className={`pin-dialog-option${on ? " is-on" : ""}`}
+						onClick={() => setView(on ? "disable" : "set")}
+					>
+						<span className="pin-dialog-option-text">
+							<span className="pin-dialog-option-title">App Lock</span>
+							<span className="pin-dialog-option-sub">{on ? "On" : "Off"}</span>
+						</span>
+						<span className="pin-dialog-switch" aria-hidden="true">
+							<span className="pin-dialog-knob" />
+						</span>
+					</button>
+					{on ? (
+						<AutoLockRow
+							token={token}
+							idleMinutes={idleMinutes}
+							onSaved={() => onChanged(true)}
+							onForceLogout={onForceLogout}
+						/>
+					) : null}
+				</div>
+				<div className="pin-dialog-actions lock-single-action">
+					<button type="button" className="pin-dialog-cancel" onClick={onClose}>
+						Close
+					</button>
+				</div>
+			</div>
+		);
+	} else if (view === "set") {
 		body = (
 			<SetPasscodeScreen
 				key={credentials ? "reset" : "setup"}
 				mode={credentials ? "reset" : "setup"}
-				note={justTurnedOff ? "App Lock is off." : null}
 				onSubmit={async (passcode) => {
 					if (credentials) {
 						const outcome = await resetLockWithPassword(
@@ -99,21 +145,10 @@ export function LockSetupDialog({
 								onForceLogout();
 								return { done: true };
 							}
-							// Wrong username/password or lockout: back to that step.
-							setForgotNotice(
-								outcome.reason === "locked_out"
-									? {
-											message: null,
-											lockedUntil: Date.now() + outcome.retryAfterMs,
-										}
-									: {
-											message: describeLockOutcome(
-												outcome,
-												"username or password",
-											),
-											lockedUntil: null,
-										},
-							);
+							// Credentials no longer accepted / lockout: back there.
+							setCredentials(null);
+							setForgotNotice(forgotNoticeFor(outcome));
+							setForgotRun((run) => run + 1);
 							setView("forgot");
 							return { done: true };
 						}
@@ -135,15 +170,8 @@ export function LockSetupDialog({
 					return { done: true };
 				}}
 				onForceLogout={onForceLogout}
-				onBack={
-					credentials
-						? () => {
-								setCredentials(null);
-								setView("on");
-							}
-						: undefined
-				}
-				onCancel={onClose}
+				// Cancel flips the switch back: off for setup, on after Forgot.
+				onCancel={credentials ? backToOn : () => setView("off")}
 			/>
 		);
 	} else if (view === "autolock") {
@@ -164,82 +192,40 @@ export function LockSetupDialog({
 					<button
 						type="button"
 						className="pin-dialog-confirm"
-						onClick={onClose}
+						onClick={() => setView("on")}
 					>
 						Done
 					</button>
 				</div>
 			</div>
 		);
-	} else if (view === "on") {
-		body = (
-			<div className="lock-step" key="on">
-				<LockBadge />
-				<h2 className="pin-dialog-title">App Lock</h2>
-				<div className="lock-info-actions">
-					<button
-						type="button"
-						role="switch"
-						aria-checked={true}
-						className="pin-dialog-option is-on"
-						onClick={() => setView("off")}
-					>
-						<span className="pin-dialog-option-text">
-							<span className="pin-dialog-option-title">App Lock</span>
-							<span className="pin-dialog-option-sub">
-								A passcode is needed to open Connect
-							</span>
-						</span>
-						<span className="pin-dialog-switch" aria-hidden="true">
-							<span className="pin-dialog-knob" />
-						</span>
-					</button>
-					<AutoLockRow
-						token={token}
-						idleMinutes={idleMinutes}
-						onSaved={() => onChanged(true)}
-						onForceLogout={onForceLogout}
-					/>
-				</div>
-				<div className="pin-dialog-actions lock-single-action">
-					<button type="button" className="pin-dialog-cancel" onClick={onClose}>
-						Close
-					</button>
-				</div>
-			</div>
-		);
-	} else if (view === "off") {
+	} else if (view === "disable") {
 		body = (
 			<TurnOffScreen
 				token={token}
 				onBack={() => setView("on")}
-				onForgot={() => setView("forgot")}
+				onForgot={() => {
+					setForgotNotice(null);
+					setView("forgot");
+				}}
 				onForceLogout={onForceLogout}
 				onDone={() => {
 					onChanged(false);
-					setJustTurnedOff(true);
-					setView("set");
+					setView("off");
 				}}
 			/>
 		);
 	} else {
 		body = (
-			<ForgotScreen
-				key={
-					forgotNotice
-						? `notice-${forgotNotice.lockedUntil ?? forgotNotice.message}`
-						: "fresh"
-				}
-				initial={credentials}
+			<ForgotAccountStep
+				key={`forgot-${forgotRun}`}
+				token={token}
 				notice={forgotNotice}
-				onBack={() => {
-					setCredentials(null);
+				onCancel={backToOn}
+				onForceLogout={onForceLogout}
+				onVerified={(verified) => {
 					setForgotNotice(null);
-					setView("on");
-				}}
-				onContinue={(creds) => {
-					setForgotNotice(null);
-					setCredentials(creds);
+					setCredentials(verified);
 					setView("set");
 				}}
 			/>
@@ -269,17 +255,14 @@ type SetResult = { done: true } | { error: string; done?: undefined };
  */
 function SetPasscodeScreen({
 	mode,
-	note,
 	onSubmit,
 	onForceLogout,
-	onBack,
 	onCancel,
 }: {
 	mode: "setup" | "reset";
-	note: string | null;
 	onSubmit: (passcode: string) => Promise<SetResult>;
 	onForceLogout: () => void;
-	onBack?: () => void;
+	/** Leaves without saving (flips the switch back). */
 	onCancel: () => void;
 }) {
 	const [first, setFirst] = useState("");
@@ -337,22 +320,19 @@ function SetPasscodeScreen({
 				void submit();
 			}}
 		>
-			{onBack ? (
-				<button
-					type="button"
-					className="icon-button lock-dialog-back"
-					onClick={onBack}
-					aria-label="Back"
-				>
-					<ArrowLeft size={18} />
-				</button>
-			) : null}
+			<button
+				type="button"
+				className="icon-button lock-dialog-back"
+				onClick={onCancel}
+				aria-label="Back"
+			>
+				<ArrowLeft size={18} />
+			</button>
 			<LockBadge />
 			<h2 className="pin-dialog-title">
 				{mode === "reset" ? "New passcode" : "Set passcode"}
 			</h2>
 			<p className="pin-dialog-desc">
-				{note ? `${note} ` : ""}
 				{mode === "reset"
 					? "Choose a new passcode, 4–32 characters."
 					: "Lock Connect with a passcode of 4–32 characters."}
@@ -403,12 +383,8 @@ function SetPasscodeScreen({
 				disabled={busy}
 			/>
 			<div className="pin-dialog-actions">
-				<button
-					type="button"
-					className="pin-dialog-cancel"
-					onClick={onBack ?? onCancel}
-				>
-					{onBack ? "Back" : "Cancel"}
+				<button type="button" className="pin-dialog-cancel" onClick={onCancel}>
+					Cancel
 				</button>
 				<button type="submit" className="pin-dialog-confirm" disabled={busy}>
 					<Lock size={15} strokeWidth={2.4} aria-hidden="true" />
@@ -544,42 +520,6 @@ function TurnOffScreen({
 				</button>
 			</div>
 		</form>
-	);
-}
-
-/** Forgot passcode, step 1: username + password (checked with the reset). */
-function ForgotScreen({
-	initial,
-	notice,
-	onBack,
-	onContinue,
-}: {
-	initial: { username: string; password: string } | null;
-	notice: { message: string | null; lockedUntil: number | null } | null;
-	onBack: () => void;
-	onContinue: (credentials: { username: string; password: string }) => void;
-}) {
-	const [username, setUsername] = useState(initial?.username ?? "");
-	const [password, setPassword] = useState("");
-	const [error, setError] = useState<string | null>(notice?.message ?? null);
-	const lockout = useLockoutSeconds(notice?.lockedUntil ?? null);
-	return (
-		<ForgotAccountStep
-			username={username}
-			password={password}
-			onUsername={setUsername}
-			onPassword={setPassword}
-			message={lockout > 0 ? lockoutMessage(lockout) : error}
-			locked={lockout > 0}
-			onCancel={onBack}
-			onContinue={() => {
-				if (!username.trim() || !password) {
-					setError("Enter your username and password.");
-					return;
-				}
-				onContinue({ username: username.trim(), password });
-			}}
-		/>
 	);
 }
 

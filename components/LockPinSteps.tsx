@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { PinInput } from "@/components/PinInput";
 import {
 	ApiError,
+	checkLockCredentials,
 	type LockOutcome,
 	resetLockWithPassword,
 } from "@/lib/chat/lock";
@@ -132,12 +133,33 @@ export function PinStep({
 	);
 }
 
+export type LockCredentials = { username: string; password: string };
+
+/** Why a later step sent the user back to the username + password step. */
+export type ForgotNotice = {
+	message: string | null;
+	lockedUntil: number | null;
+};
+
+/** Turns a failed reset / credential check into the account-step notice. */
+export function forgotNoticeFor(
+	outcome: Exclude<LockOutcome, { ok: true }>,
+): ForgotNotice {
+	return outcome.reason === "locked_out"
+		? { message: null, lockedUntil: Date.now() + outcome.retryAfterMs }
+		: {
+				message: describeLockOutcome(outcome, "username or password"),
+				lockedUntil: null,
+			};
+}
+
 type ForgotStep = "account" | "new" | "confirm";
 
 /**
- * Forgot passcode: account username + password stand in for the old
- * passcode, then New → Repeat, then `POST /security/lock/reset-with-password`.
- * Shared by the Settings dialog and the /lock page.
+ * Forgot passcode on /lock: username + password are checked first
+ * (reset-with-password without a new passcode), then New → Repeat in the
+ * boxes, then the real reset. Credentials live only in this component's
+ * state and go away with it.
  */
 export function ForgotPinFlow({
 	token,
@@ -153,15 +175,14 @@ export function ForgotPinFlow({
 	cancelLabel?: string;
 }) {
 	const [step, setStep] = useState<ForgotStep>("account");
-	const [username, setUsername] = useState("");
-	const [password, setPassword] = useState("");
+	const [credentials, setCredentials] = useState<LockCredentials | null>(null);
+	const [notice, setNotice] = useState<ForgotNotice | null>(null);
+	const [noticeRun, setNoticeRun] = useState(0);
 	const [newPin, setNewPin] = useState("");
 	const [error, setError] = useState<string | null>(null);
 	const [errorKey, setErrorKey] = useState(0);
 	const [busy, setBusy] = useState(false);
 	const [success, setSuccess] = useState(false);
-	const [lockedUntil, setLockedUntil] = useState<number | null>(null);
-	const lockout = useLockoutSeconds(lockedUntil);
 
 	function fail(message: string) {
 		setError(message);
@@ -175,6 +196,14 @@ export function ForgotPinFlow({
 		setStep(next);
 	}
 
+	function backToAccount(next: ForgotNotice | null) {
+		setCredentials(null);
+		setNewPin("");
+		setNotice(next);
+		setNoticeRun((run) => run + 1);
+		go("account");
+	}
+
 	async function acceptNew(pin: string) {
 		setNewPin(pin);
 		setSuccess(true);
@@ -183,6 +212,7 @@ export function ForgotPinFlow({
 	}
 
 	async function submit(confirmPin: string) {
+		if (!credentials) return;
 		if (confirmPin !== newPin) {
 			setNewPin("");
 			setStep("new");
@@ -194,8 +224,8 @@ export function ForgotPinFlow({
 		try {
 			const outcome = await resetLockWithPassword(
 				token,
-				username.trim(),
-				password,
+				credentials.username,
+				credentials.password,
 				newPin,
 			);
 			if (outcome.ok) {
@@ -208,15 +238,7 @@ export function ForgotPinFlow({
 				onForceLogout();
 				return;
 			}
-			setPassword("");
-			setNewPin("");
-			setStep("account");
-			if (outcome.reason === "locked_out") {
-				setError(null);
-				setLockedUntil(Date.now() + outcome.retryAfterMs);
-				return;
-			}
-			fail(describeLockOutcome(outcome, "username or password"));
+			backToAccount(forgotNoticeFor(outcome));
 		} catch (err) {
 			if (err instanceof ApiError && err.status === 401) {
 				// The device session is gone server-side — sign in again.
@@ -224,35 +246,26 @@ export function ForgotPinFlow({
 				return;
 			}
 			setNewPin("");
-			if (err instanceof ApiError && err.status === 400) {
-				// The new passcode was refused: ask for it again.
-				setStep("new");
-				fail(describeLockError(err));
-				return;
-			}
-			setStep("account");
+			// 400: the new passcode was refused — ask for it again.
+			setStep("new");
 			fail(describeLockError(err));
 		} finally {
 			setBusy(false);
 		}
 	}
 
-	if (step === "account") {
+	if (step === "account" || !credentials) {
 		return (
 			<ForgotAccountStep
-				username={username}
-				password={password}
-				onUsername={setUsername}
-				onPassword={setPassword}
-				message={lockout > 0 ? lockoutMessage(lockout) : error}
-				locked={lockout > 0}
+				key={`account-${noticeRun}`}
+				token={token}
+				notice={notice}
 				cancelLabel={cancelLabel}
 				onCancel={onCancel}
-				onContinue={() => {
-					if (!username.trim() || !password) {
-						fail("Enter your username and password.");
-						return;
-					}
+				onForceLogout={onForceLogout}
+				onVerified={(verified) => {
+					setCredentials(verified);
+					setNotice(null);
 					go("new");
 				}}
 			/>
@@ -289,10 +302,7 @@ export function ForgotPinFlow({
 				<button
 					type="button"
 					className="pin-dialog-cancel"
-					onClick={() => {
-						setNewPin("");
-						go("account");
-					}}
+					onClick={() => backToAccount(null)}
 				>
 					Back
 				</button>
@@ -303,38 +313,77 @@ export function ForgotPinFlow({
 
 /**
  * Forgot passcode, first step: the account's username + password stand
- * in for the old passcode. Shared by ForgotPinFlow (/lock) and the
- * Settings dialog; the caller sends them with the new passcode.
+ * in for the old passcode and are checked right here (reset-with-password
+ * without a new passcode — changes nothing). Wrong credentials show
+ * attempts left; a lockout shows a countdown and disables Continue.
+ * `onVerified` hands the checked credentials to the next step.
  */
 export function ForgotAccountStep({
-	username,
-	password,
-	onUsername,
-	onPassword,
-	message,
-	locked,
+	token,
+	notice = null,
 	cancelLabel = "Back",
 	onCancel,
-	onContinue,
+	onForceLogout,
+	onVerified,
 }: {
-	username: string;
-	password: string;
-	onUsername: (value: string) => void;
-	onPassword: (value: string) => void;
-	message: string | null;
-	/** Lockout running: Continue stays disabled. */
-	locked: boolean;
+	token: string;
+	/** Set when a later step failed and sent the user back here. */
+	notice?: ForgotNotice | null;
 	cancelLabel?: string;
 	onCancel: () => void;
-	onContinue: () => void;
+	onForceLogout: () => void;
+	onVerified: (credentials: LockCredentials) => void;
 }) {
+	const [username, setUsername] = useState("");
+	const [password, setPassword] = useState("");
+	const [error, setError] = useState<string | null>(notice?.message ?? null);
+	const [lockedUntil, setLockedUntil] = useState<number | null>(
+		notice?.lockedUntil ?? null,
+	);
+	const [busy, setBusy] = useState(false);
+	const lockout = useLockoutSeconds(lockedUntil);
+	const locked = lockout > 0;
+
+	async function verify() {
+		if (busy || locked) return;
+		const name = username.trim();
+		if (!name || !password) {
+			setError("Enter your username and password.");
+			return;
+		}
+		setBusy(true);
+		setError(null);
+		try {
+			const outcome = await checkLockCredentials(token, name, password);
+			if (outcome.ok) {
+				onVerified({ username: name, password });
+				return;
+			}
+			if (outcome.reason === "force_logout") {
+				onForceLogout();
+				return;
+			}
+			const next = forgotNoticeFor(outcome);
+			setPassword("");
+			setError(next.message);
+			setLockedUntil(next.lockedUntil);
+		} catch (err) {
+			if (err instanceof ApiError && err.status === 401) {
+				onForceLogout();
+				return;
+			}
+			setError(describeLockError(err));
+		} finally {
+			setBusy(false);
+		}
+	}
+
 	return (
 		<form
-			key="account"
 			className="lock-step lock-forgot-form"
 			onSubmit={(event) => {
 				event.preventDefault();
-				if (!locked) onContinue();
+				void verify();
 			}}
 		>
 			<LockBadge icon={<KeyRound size={22} strokeWidth={2.2} />} />
@@ -348,7 +397,8 @@ export function ForgotAccountStep({
 					id="lock-forgot-username"
 					autoComplete="username"
 					value={username}
-					onChange={(event) => onUsername(event.target.value)}
+					disabled={busy}
+					onChange={(event) => setUsername(event.target.value)}
 					// biome-ignore lint/a11y/noAutofocus: first field of a step the user just opened
 					autoFocus
 				/>
@@ -360,18 +410,23 @@ export function ForgotAccountStep({
 					type="password"
 					autoComplete="current-password"
 					value={password}
-					onChange={(event) => onPassword(event.target.value)}
+					disabled={busy}
+					onChange={(event) => setPassword(event.target.value)}
 				/>
 			</div>
 			<p className="lock-step-error" role="alert">
-				{message ?? ""}
+				{locked ? lockoutMessage(lockout) : (error ?? "")}
 			</p>
 			<div className="pin-dialog-actions">
 				<button type="button" className="pin-dialog-cancel" onClick={onCancel}>
 					{cancelLabel}
 				</button>
-				<button type="submit" className="pin-dialog-confirm" disabled={locked}>
-					Continue
+				<button
+					type="submit"
+					className="pin-dialog-confirm"
+					disabled={busy || locked}
+				>
+					{busy ? "Checking…" : "Continue"}
 				</button>
 			</div>
 		</form>
