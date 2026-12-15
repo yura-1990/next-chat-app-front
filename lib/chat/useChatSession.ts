@@ -1166,8 +1166,14 @@ export function useChatSession(
 		// and a message sent into it in this same session would silently
 		// never echo back (no optimistic local append exists for any
 		// message, so it would just appear to do nothing).
-		void ensureSavedMessages().then(() => connectGateway(session));
+		let cancelled = false;
+		void ensureSavedMessages().then(() => {
+			// Unmounted / session changed while this was in flight: a socket
+			// opened now would have no owner left to close it.
+			if (!cancelled) connectGateway(session);
+		});
 		return () => {
+			cancelled = true;
 			clientRef.current?.close();
 			clientRef.current = null;
 		};

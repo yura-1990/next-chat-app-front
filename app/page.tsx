@@ -3478,7 +3478,7 @@ function ChatApp({
 						<button
 							type="button"
 							className="icon-button"
-							onClick={() => void lock.lockNow()}
+							onClick={lock.lockNow}
 							aria-label="Lock now"
 							title="Lock now"
 						>
@@ -5604,7 +5604,7 @@ function ChatApp({
 					token={me.token}
 					lockEnabled={session.myProfile.lockEnabled ?? false}
 					onChanged={() => void session.refreshMyProfile()}
-					onForceLogout={session.logout}
+					onForceLogout={onSignedOut}
 					onClose={() => setLockDialogOpen(false)}
 				/>
 			)}

@@ -1,7 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { activePinIndex, PIN_LENGTH, sanitizePin } from "@/lib/chat/lockUi";
+import { type ClipboardEvent, useEffect, useId, useRef, useState } from "react";
+import {
+	activePinIndex,
+	nextPinState,
+	PIN_LENGTH,
+	pinFromPaste,
+	pinProgressLabel,
+} from "@/lib/chat/lockUi";
 
 type Props = {
 	/** Called once all four digits are in. */
@@ -47,6 +53,7 @@ export function PinInput({
 	const [shaking, setShaking] = useState(false);
 	const [focused, setFocused] = useState(false);
 	const inputRef = useRef<HTMLInputElement>(null);
+	const progressId = useId();
 
 	useEffect(() => {
 		if (!error) return;
@@ -64,11 +71,20 @@ export function PinInput({
 
 	function onChange(raw: string) {
 		if (disabled) return;
-		const next = sanitizePin(raw);
-		setPin(next);
-		if (next.length === PIN_LENGTH && pin.length !== PIN_LENGTH) {
-			onComplete(next);
-		}
+		// No maxLength on the field: it would cut a value before the
+		// non-digits are dropped. Capping happens here instead.
+		const next = nextPinState(pin, raw);
+		setPin(next.pin);
+		if (next.complete) onComplete(next.pin);
+	}
+
+	function onPaste(event: ClipboardEvent<HTMLInputElement>) {
+		event.preventDefault();
+		if (disabled) return;
+		// A paste replaces the whole PIN rather than inserting at the caret.
+		const next = pinFromPaste(event.clipboardData.getData("text"));
+		setPin(next.pin);
+		if (next.complete) onComplete(next.pin);
 	}
 
 	const active = activePinIndex(pin);
@@ -83,16 +99,23 @@ export function PinInput({
 				className="pin-input-field"
 				type="text"
 				inputMode="numeric"
-				autoComplete="one-time-code"
+				autoComplete="off"
+				autoCorrect="off"
+				autoCapitalize="off"
+				spellCheck={false}
 				pattern="[0-9]*"
-				maxLength={PIN_LENGTH}
 				aria-label={label}
+				aria-describedby={progressId}
 				value={pin}
 				readOnly={disabled}
 				onChange={(event) => onChange(event.target.value)}
+				onPaste={onPaste}
 				onFocus={() => setFocused(true)}
 				onBlur={() => setFocused(false)}
 			/>
+			<span id={progressId} className="pin-input-sr" aria-live="polite">
+				{pinProgressLabel(pin)}
+			</span>
 			{/* The boxes are a picture of the field, which lies transparent on
 			    top of them — a tap anywhere on the boxes lands in it. */}
 			<div className="pin-input-boxes" aria-hidden="true">

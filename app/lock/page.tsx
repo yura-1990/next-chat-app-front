@@ -147,8 +147,7 @@ export default function LockPage() {
 			.catch((err: unknown) => {
 				if (cancelled) return;
 				if (err instanceof ApiError && err.status === 401) {
-					clearSession();
-					router.replace("/");
+					forcedOut();
 					return;
 				}
 				// Offline: still show the lock with the stored name.
@@ -157,7 +156,7 @@ export default function LockPage() {
 		return () => {
 			cancelled = true;
 		};
-	}, [router]);
+	}, [router, forcedOut]);
 
 	// Clock: tick on each minute boundary, or every second while a lockout
 	// countdown is running.

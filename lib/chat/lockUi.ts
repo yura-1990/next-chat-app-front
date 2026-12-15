@@ -45,3 +45,55 @@ export function initialsFor(name: string): string {
 	if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
 	return `${words[0][0]}${words[1][0]}`.toUpperCase();
 }
+
+/**
+ * What the PIN field holds after the browser reports `raw` (typing,
+ * Backspace, autofill): digits only, capped at PIN_LENGTH. `complete` is
+ * true only on the change that fills the last box, so it fires once.
+ */
+export function nextPinState(
+	previous: string,
+	raw: string,
+): { pin: string; complete: boolean } {
+	const pin = sanitizePin(raw);
+	return {
+		pin,
+		complete: pin.length === PIN_LENGTH && previous.length !== PIN_LENGTH,
+	};
+}
+
+/**
+ * A paste replaces the whole PIN (never appends to what is there), so
+ * pasting "5678" over "12" gives "5678", and "12 34" gives "1234".
+ */
+export function pinFromPaste(clipboard: string): {
+	pin: string;
+	complete: boolean;
+} {
+	const pin = sanitizePin(clipboard);
+	return { pin, complete: pin.length === PIN_LENGTH };
+}
+
+/** Screen-reader progress line for the PIN field. */
+export function pinProgressLabel(pin: string): string {
+	return `${pin.length} of ${PIN_LENGTH} digits entered`;
+}
+
+/** Parses the shared last-activity timestamp; 0 when missing or junk. */
+export function parseActivityStamp(raw: string | null): number {
+	const value = raw === null ? Number.NaN : Number(raw);
+	return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+/**
+ * App Lock idles out only when every tab has been idle: `lastActivity` is
+ * the newest activity seen by any tab (shared via localStorage).
+ */
+export function isIdle(now: number, lastActivity: number, idleMs: number) {
+	return now - lastActivity >= idleMs;
+}
+
+/** A heartbeat is due when some tab was active since the previous beat. */
+export function heartbeatDue(lastActivity: number, lastBeat: number) {
+	return lastActivity > lastBeat;
+}

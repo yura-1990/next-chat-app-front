@@ -16,6 +16,7 @@ import {
 	disableLock,
 	type LockOutcome,
 	setupLock,
+	verifyLock,
 } from "@/lib/chat/lock";
 
 type Props = {
@@ -30,8 +31,8 @@ type Props = {
  * Where the dialog is. `info` is the landing screen; the rest are the
  * steps of one flow:
  * - setup:  new → confirm
- * - change: current → new → confirm
- * - off:    current
+ * - change: current (checked with /verify right away) → new → confirm
+ * - off:    current (checked with /verify) → turned off
  * - forgot: handled by ForgotPinFlow (account → new → confirm)
  */
 type Flow = "setup" | "change" | "off" | "forgot";
@@ -52,6 +53,7 @@ export function LockSetupDialog({
 	const [errorKey, setErrorKey] = useState(0);
 	const [busy, setBusy] = useState(false);
 	const [success, setSuccess] = useState(false);
+	const [lockedUntil, setLockedUntil] = useState<number | null>(null);
 
 	useEffect(() => {
 		function onKeyDown(event: KeyboardEvent) {
@@ -104,7 +106,16 @@ export function LockSetupDialog({
 		}
 		setCurrentPin("");
 		setNewPin("");
-		fail(describeLockOutcome(outcome), flow === "setup" ? "new" : "current");
+		const backTo = flow === "setup" ? "new" : "current";
+		if (outcome.reason === "locked_out") {
+			// Countdown in the step; the boxes stay disabled until it ends.
+			setLockedUntil(Date.now() + outcome.retryAfterMs);
+			setError(null);
+			setErrorKey((key) => key + 1);
+			setStep(backTo);
+			return;
+		}
+		fail(describeLockOutcome(outcome), backTo);
 	}
 
 	async function run(action: () => Promise<void>, onErrorStep: Step) {
@@ -130,23 +141,30 @@ export function LockSetupDialog({
 		}
 	}
 
+	// The current PIN is checked first (POST /verify), so a wrong one is
+	// caught here — not after the user has typed a new PIN twice.
 	function onCurrent(pin: string) {
-		if (flow === "off") {
-			void run(async () => {
+		void run(async () => {
+			const checked = await verifyLock(token, pin);
+			if (!checked.ok) {
+				handleFailure(checked);
+				return;
+			}
+			if (flow === "off") {
 				const outcome = await disableLock(token, pin);
-				if (outcome.ok) {
-					await accept(() => {
-						onChanged(false);
-						onClose();
-					});
-				} else {
+				if (!outcome.ok) {
 					handleFailure(outcome);
+					return;
 				}
-			}, "current");
-			return;
-		}
-		setCurrentPin(pin);
-		go("new");
+				await accept(() => {
+					onChanged(false);
+					onClose();
+				});
+				return;
+			}
+			setCurrentPin(pin);
+			await accept(() => go("new"));
+		}, "current");
 	}
 
 	function onConfirm(pin: string) {
@@ -299,6 +317,7 @@ export function LockSetupDialog({
 					errorKey={errorKey}
 					success={success}
 					busy={busy}
+					lockedUntil={lockedUntil}
 					onComplete={onCurrent}
 				/>
 			);
@@ -313,6 +332,7 @@ export function LockSetupDialog({
 					errorKey={errorKey}
 					success={success}
 					busy={busy}
+					lockedUntil={lockedUntil}
 					onComplete={(pin) => {
 						setNewPin(pin);
 						void accept(() => go("confirm"));
@@ -329,6 +349,7 @@ export function LockSetupDialog({
 				errorKey={errorKey}
 				success={success}
 				busy={busy}
+				lockedUntil={lockedUntil}
 				onComplete={onConfirm}
 			/>
 		);

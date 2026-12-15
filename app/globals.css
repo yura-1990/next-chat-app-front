@@ -4891,6 +4891,17 @@ label.search-field input::placeholder {
 	outline: none;
 	opacity: 0;
 	cursor: pointer;
+	/* Masked even if something makes the field visible. */
+	-webkit-text-security: disc;
+}
+
+.pin-input-sr {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
 }
 
 .modal-card .pin-input-field {

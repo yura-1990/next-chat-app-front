@@ -3,11 +3,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, lockSession, sendLockHeartbeat } from "@/lib/chat/lock";
 import { LOCKED_STATUS } from "@/lib/chat/lockSignal";
+import { heartbeatDue, isIdle, parseActivityStamp } from "@/lib/chat/lockUi";
 
 export const IDLE_LOCK_MS = 60_000;
 export const HEARTBEAT_MS = 30_000;
-/** Activity is reported at most this often (mousemove/scroll fire a lot). */
+/** How often a tab checks whether every tab has gone idle. */
+const IDLE_CHECK_MS = 5_000;
+/** Activity is recorded at most this often (mousemove/scroll fire a lot). */
 const ACTIVITY_THROTTLE_MS = 1_000;
+/** The lock request may not hold anything up for longer than this. */
+const LOCK_REQUEST_TIMEOUT_MS = 5_000;
+/**
+ * Newest user activity across every tab of this browser. Tabs share one
+ * device session (one token, one `sid`), so one tab idling must not lock
+ * another the user is working in — the lock waits for all of them.
+ */
+export const ACTIVITY_KEY = "chat-lock-activity";
 
 // What counts as "the user is here". `scroll` doesn't bubble, so it's
 // caught in the capture phase — that covers the message list and every
@@ -21,23 +32,46 @@ const ACTIVITY_EVENTS = [
 	"mousemove",
 ] as const;
 
-/** Calls `onActivity` (throttled) on any user activity; returns the remover. */
-function watchActivity(onActivity: () => void): () => void {
-	let last = 0;
+function readSharedActivity(): number {
+	try {
+		return parseActivityStamp(localStorage.getItem(ACTIVITY_KEY));
+	} catch {
+		return 0;
+	}
+}
+
+function writeSharedActivity(at: number) {
+	try {
+		localStorage.setItem(ACTIVITY_KEY, String(at));
+	} catch {
+		// Storage blocked: this tab still tracks its own activity.
+	}
+}
+
+/**
+ * Records user activity in this tab (throttled) into the shared stamp and
+ * returns a reader for the newest activity of any tab, plus the remover.
+ */
+function trackActivity(): { lastActivity: () => number; stop: () => void } {
+	let local = Date.now();
+	writeSharedActivity(local);
 	const handler = () => {
 		const now = Date.now();
-		if (now - last < ACTIVITY_THROTTLE_MS) return;
-		last = now;
-		onActivity();
+		if (now - local < ACTIVITY_THROTTLE_MS) return;
+		local = now;
+		writeSharedActivity(now);
 	};
 	const options = { capture: true, passive: true } as const;
 	for (const type of ACTIVITY_EVENTS) {
 		window.addEventListener(type, handler, options);
 	}
-	return () => {
-		for (const type of ACTIVITY_EVENTS) {
-			window.removeEventListener(type, handler, options);
-		}
+	return {
+		lastActivity: () => Math.max(local, readSharedActivity()),
+		stop: () => {
+			for (const type of ACTIVITY_EVENTS) {
+				window.removeEventListener(type, handler, options);
+			}
+		},
 	};
 }
 
@@ -45,15 +79,15 @@ function watchActivity(onActivity: () => void): () => void {
  * App Lock v2 on the chat page. The lock itself lives on the server (per
  * device session) and on the `/lock` route; this hook only decides *when*
  * to lock and keeps an active session unlocked:
- * - idle for IDLE_LOCK_MS, or the tab hidden longer than that → lock;
- * - every HEARTBEAT_MS, if the user did anything (pointer, key, wheel,
- *   touch, scroll, mouse move) since the
- *   last beat, `POST /security/lock/heartbeat` — the server locks the
- *   session by itself once beats stop.
- * Locking = `POST /security/lock/lock`, then `onLock()` (the page leaves
- * for `/lock`, unmounting every chat). Heartbeats go out with the lock off
- * too, so turning it on later doesn't find the session already expired.
- * A 401 from either call means the device session is gone: `onSignedOut`.
+ * - with the lock on, once every tab has been idle for IDLE_LOCK_MS
+ *   (pointer, key, wheel, touch, scroll, mouse move all count) → lock;
+ * - every HEARTBEAT_MS, if any tab saw activity since the last beat,
+ *   `POST /security/lock/heartbeat` — the server locks the session by
+ *   itself once beats stop. Beats go out with the lock off too, so turning
+ *   it on later doesn't find the session already expired.
+ * Locking calls `onLock()` at once (the page leaves for `/lock`, unmounting
+ * every chat) and fires `POST /security/lock/lock` alongside, capped at
+ * 5 s; /lock locks the session again on arrival anyway.
  */
 export function useAppLock(opts: {
 	token: string | null;
@@ -62,8 +96,8 @@ export function useAppLock(opts: {
 	onSignedOut: () => void;
 }) {
 	const { token, lockEnabled, onLock, onSignedOut } = opts;
-	// Set the moment a lock starts, before the request resolves — the
-	// secret vault and dialogs clear on it right away.
+	// Set the moment a lock starts — the secret vault and dialogs clear on
+	// it right away.
 	const [locking, setLocking] = useState(false);
 	const lockingRef = useRef(false);
 	const onLockRef = useRef(onLock);
@@ -73,77 +107,60 @@ export function useAppLock(opts: {
 		onSignedOutRef.current = onSignedOut;
 	}, [onLock, onSignedOut]);
 
-	const lockNow = useCallback(async () => {
+	const lockNow = useCallback(() => {
 		if (lockingRef.current) return;
 		lockingRef.current = true;
 		setLocking(true);
-		try {
-			if (token) await lockSession(token);
-		} catch (err) {
-			if (err instanceof ApiError && err.status === 401) {
-				onSignedOutRef.current();
-				return;
-			}
-			// Otherwise best effort: /lock locks the session again on
-			// arrival, and the server locks an idle session on its own.
+		if (token) {
+			void lockSession(
+				token,
+				AbortSignal.timeout(LOCK_REQUEST_TIMEOUT_MS),
+			).catch(() => {
+				// Best effort; /lock re-locks on arrival and the server
+				// locks an idle session on its own.
+			});
 		}
 		onLockRef.current();
 	}, [token]);
 
-	// Heartbeat: only after user activity since the previous beat.
 	useEffect(() => {
 		if (!token) return;
-		// The first beat after load counts as active — the page was just
-		// opened, and with the lock off nothing else keeps the session warm.
-		let active = true;
-		const stopWatching = watchActivity(() => {
-			active = true;
-		});
+		const activity = trackActivity();
+		let lastBeat = Date.now() - 1;
+
 		const beat = setInterval(() => {
-			if (!active) return;
-			active = false;
+			const last = activity.lastActivity();
+			if (!heartbeatDue(last, lastBeat)) return;
+			lastBeat = Date.now();
 			sendLockHeartbeat(token).catch((err: unknown) => {
 				if (!(err instanceof ApiError)) return;
 				// 423: the server already considers this session locked.
-				if (err.status === LOCKED_STATUS) void lockNow();
+				if (err.status === LOCKED_STATUS) lockNow();
 				else if (err.status === 401) onSignedOutRef.current();
 			});
 		}, HEARTBEAT_MS);
+
+		// Idle check (lock on only). Also run right when the tab comes
+		// back, since background timers are throttled.
+		const checkIdle = () => {
+			if (!lockEnabled) return;
+			if (isIdle(Date.now(), activity.lastActivity(), IDLE_LOCK_MS)) {
+				lockNow();
+			}
+		};
+		const idle = setInterval(checkIdle, IDLE_CHECK_MS);
+		const onVisibilityChange = () => {
+			if (document.visibilityState === "visible") checkIdle();
+		};
+		document.addEventListener("visibilitychange", onVisibilityChange);
+
 		return () => {
 			clearInterval(beat);
-			stopWatching();
-		};
-	}, [token, lockNow]);
-
-	// Idle timer + hidden-tab timer (only with the lock on).
-	useEffect(() => {
-		if (!lockEnabled || !token) return;
-		let idleTimer: ReturnType<typeof setTimeout> | null = null;
-		let hiddenAt: number | null = null;
-		const resetIdle = () => {
-			if (idleTimer) clearTimeout(idleTimer);
-			idleTimer = setTimeout(() => void lockNow(), IDLE_LOCK_MS);
-		};
-		const onVisibilityChange = () => {
-			if (document.visibilityState === "hidden") {
-				hiddenAt = Date.now();
-				return;
-			}
-			const since = hiddenAt;
-			hiddenAt = null;
-			if (since !== null && Date.now() - since > IDLE_LOCK_MS) {
-				void lockNow();
-			}
-		};
-		resetIdle();
-		const stopWatching = watchActivity(resetIdle);
-		document.addEventListener("visibilitychange", onVisibilityChange);
-		return () => {
-			if (idleTimer) clearTimeout(idleTimer);
-			stopWatching();
+			clearInterval(idle);
 			document.removeEventListener("visibilitychange", onVisibilityChange);
+			activity.stop();
 		};
-	}, [lockEnabled, token, lockNow]);
+	}, [token, lockEnabled, lockNow]);
 
 	return { locking, lockNow };
 }

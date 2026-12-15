@@ -2,8 +2,14 @@ import { describe, expect, test } from "bun:test";
 import {
 	activePinIndex,
 	formatClock,
+	heartbeatDue,
 	initialsFor,
+	isIdle,
 	msUntilNextMinute,
+	nextPinState,
+	parseActivityStamp,
+	pinFromPaste,
+	pinProgressLabel,
 	sanitizePin,
 	secondsLeft,
 } from "./lockUi";
@@ -67,5 +73,53 @@ describe("initialsFor", () => {
 	});
 	test("blank name falls back to ?", () => {
 		expect(initialsFor("  ")).toBe("?");
+	});
+});
+
+describe("nextPinState", () => {
+	test("typing the fourth digit completes once", () => {
+		expect(nextPinState("123", "1234")).toEqual({
+			pin: "1234",
+			complete: true,
+		});
+		expect(nextPinState("1234", "12345")).toEqual({
+			pin: "1234",
+			complete: false,
+		});
+	});
+	test("Backspace shortens without completing", () => {
+		expect(nextPinState("123", "12")).toEqual({ pin: "12", complete: false });
+	});
+});
+
+describe("pinFromPaste", () => {
+	test("replaces, never appends", () => {
+		expect(pinFromPaste("5678")).toEqual({ pin: "5678", complete: true });
+	});
+	test("separators are dropped before capping", () => {
+		expect(pinFromPaste("12 34")).toEqual({ pin: "1234", complete: true });
+		expect(pinFromPaste("1-2")).toEqual({ pin: "12", complete: false });
+	});
+});
+
+describe("pinProgressLabel", () => {
+	test("announces how many digits are in", () => {
+		expect(pinProgressLabel("12")).toBe("2 of 4 digits entered");
+	});
+});
+
+describe("shared idle / heartbeat", () => {
+	test("parseActivityStamp tolerates junk", () => {
+		expect(parseActivityStamp(null)).toBe(0);
+		expect(parseActivityStamp("abc")).toBe(0);
+		expect(parseActivityStamp("1700")).toBe(1700);
+	});
+	test("idle only after the full window since the newest activity", () => {
+		expect(isIdle(100_000, 50_000, 60_000)).toBe(false);
+		expect(isIdle(110_000, 50_000, 60_000)).toBe(true);
+	});
+	test("heartbeat only after activity since the last beat", () => {
+		expect(heartbeatDue(2_000, 1_000)).toBe(true);
+		expect(heartbeatDue(1_000, 1_000)).toBe(false);
 	});
 });

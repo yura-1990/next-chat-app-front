@@ -2,13 +2,14 @@
 
 import { KeyRound, Lock } from "lucide-react";
 import type { ReactNode } from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { PinInput } from "@/components/PinInput";
 import {
 	ApiError,
 	type LockOutcome,
 	resetLockWithPassword,
 } from "@/lib/chat/lock";
+import { secondsLeft } from "@/lib/chat/lockUi";
 
 export const GENERIC_LOCK_ERROR = "Something went wrong — try again.";
 
@@ -34,6 +35,29 @@ export function describeLockOutcome(
 	return "Too many attempts — please sign in again.";
 }
 
+/**
+ * Seconds left of a lockout ending at `until` (epoch ms), ticking every
+ * second; 0 when there is none or it has ended.
+ */
+export function useLockoutSeconds(until: number | null): number {
+	const [now, setNow] = useState(() => Date.now());
+	useEffect(() => {
+		if (until === null) return;
+		setNow(Date.now());
+		const timer = setInterval(() => {
+			const current = Date.now();
+			setNow(current);
+			if (current >= until) clearInterval(timer);
+		}, 1000);
+		return () => clearInterval(timer);
+	}, [until]);
+	return until === null ? 0 : secondsLeft(until, now);
+}
+
+export function lockoutMessage(seconds: number): string {
+	return `Too many attempts — try again in ${seconds}s.`;
+}
+
 /** Round accent badge on top of every lock screen/step. */
 export function LockBadge({ icon }: { icon?: ReactNode }) {
 	return (
@@ -55,6 +79,7 @@ export function PinStep({
 	errorKey,
 	success = false,
 	busy,
+	lockedUntil = null,
 	onComplete,
 }: {
 	title: string;
@@ -64,8 +89,11 @@ export function PinStep({
 	errorKey: number;
 	success?: boolean;
 	busy: boolean;
+	/** While a lockout runs: countdown instead of the error, boxes disabled. */
+	lockedUntil?: number | null;
 	onComplete: (pin: string) => void;
 }) {
+	const lockout = useLockoutSeconds(lockedUntil);
 	return (
 		<div className="lock-step">
 			<LockBadge />
@@ -75,11 +103,11 @@ export function PinStep({
 				label={title}
 				error={errorKey}
 				success={success}
-				disabled={busy || success}
+				disabled={busy || success || lockout > 0}
 				onComplete={onComplete}
 			/>
 			<p className="lock-step-error" role="alert">
-				{error ?? ""}
+				{lockout > 0 ? lockoutMessage(lockout) : (error ?? "")}
 			</p>
 		</div>
 	);
@@ -113,6 +141,8 @@ export function ForgotPinFlow({
 	const [errorKey, setErrorKey] = useState(0);
 	const [busy, setBusy] = useState(false);
 	const [success, setSuccess] = useState(false);
+	const [lockedUntil, setLockedUntil] = useState<number | null>(null);
+	const lockout = useLockoutSeconds(lockedUntil);
 
 	function fail(message: string) {
 		setError(message);
@@ -162,6 +192,11 @@ export function ForgotPinFlow({
 			setPassword("");
 			setNewPin("");
 			setStep("account");
+			if (outcome.reason === "locked_out") {
+				setError(null);
+				setLockedUntil(Date.now() + outcome.retryAfterMs);
+				return;
+			}
 			fail(describeLockOutcome(outcome, "username or password"));
 		} catch (err) {
 			if (err instanceof ApiError && err.status === 401) {
@@ -188,6 +223,7 @@ export function ForgotPinFlow({
 				className="lock-step lock-forgot-form"
 				onSubmit={(event) => {
 					event.preventDefault();
+					if (lockout > 0) return;
 					if (!username.trim() || !password) {
 						fail("Enter your username and password.");
 						return;
@@ -222,7 +258,7 @@ export function ForgotPinFlow({
 					/>
 				</div>
 				<p className="lock-step-error" role="alert">
-					{error ?? ""}
+					{lockout > 0 ? lockoutMessage(lockout) : (error ?? "")}
 				</p>
 				<div className="pin-dialog-actions">
 					<button
@@ -232,7 +268,11 @@ export function ForgotPinFlow({
 					>
 						{cancelLabel}
 					</button>
-					<button type="submit" className="pin-dialog-confirm">
+					<button
+						type="submit"
+						className="pin-dialog-confirm"
+						disabled={lockout > 0}
+					>
 						Continue
 					</button>
 				</div>

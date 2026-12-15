@@ -119,8 +119,11 @@ export async function disableLock(
 }
 
 /** `POST /security/lock/lock` — locks this device session server-side. */
-export async function lockSession(token: string): Promise<void> {
-	await request("/security/lock/lock", { method: "POST", token });
+export async function lockSession(
+	token: string,
+	signal?: AbortSignal,
+): Promise<void> {
+	await request("/security/lock/lock", { method: "POST", token, signal });
 }
 
 /**
