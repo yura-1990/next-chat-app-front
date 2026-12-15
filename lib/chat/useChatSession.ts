@@ -59,6 +59,8 @@ export type UIMessage = {
 	id: string;
 	text: string;
 	time: string;
+	// When it was sent (ms) — for relative times ("2 min ago").
+	createdAtMs?: number;
 	fromMe: boolean;
 	media?: UIMedia;
 	// Shared by every message sent together as one multi-photo batch —
@@ -168,6 +170,7 @@ function uiMessageFromApi(m: api.ApiMessage, myUserId: string): UIMessage {
 		id: m.id,
 		text: m.text,
 		time: formatTime(m.createdAtMs),
+		createdAtMs: m.createdAtMs,
 		fromMe: m.authorId === myUserId,
 		media: mediaFromApi(m.media),
 		mediaGroupId: m.mediaGroupId ?? undefined,
@@ -723,6 +726,20 @@ export function useChatSession(
 		[session],
 	);
 
+	// Marks a chat read without making it the active one — the header
+	// notifications panel reads the system chat this way.
+	const markChatRead = useCallback(
+		(chatId: string) => {
+			setConversations((current) => {
+				const existing = current[chatId];
+				if (!existing || existing.unreadCount === 0) return current;
+				return { ...current, [chatId]: { ...existing, unreadCount: 0 } };
+			});
+			if (session) void api.markChatRead(session.token, chatId);
+		},
+		[session],
+	);
+
 	const appendMessage = useCallback((chatId: string, message: UIMessage) => {
 		setConversations((current) => {
 			const existing = current[chatId];
@@ -764,6 +781,7 @@ export function useChatSession(
 				id: fakeSnowflakeId(atMs),
 				text: label,
 				time: formatTime(atMs),
+				createdAtMs: atMs,
 				fromMe,
 				isCallEvent: true,
 				callAnswered: answered,
@@ -860,6 +878,7 @@ export function useChatSession(
 						id: String(m.id),
 						text: m.text,
 						time: formatTime(Number(m.createdAtMs)),
+						createdAtMs: Number(m.createdAtMs),
 						fromMe: String(m.authorId) === current.userId,
 						media: m.media && mediaFromProto(m.media),
 						mediaGroupId: m.mediaGroupId ? String(m.mediaGroupId) : undefined,
@@ -2359,6 +2378,7 @@ export function useChatSession(
 		notifyTyping,
 		ensureMessagesLoaded,
 		loadOlderMessages,
+		markChatRead,
 		refreshPinnedMessages,
 		pinMessage,
 		unpinMessage,

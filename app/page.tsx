@@ -93,6 +93,7 @@ import { ForwardDialog } from "@/components/ForwardDialog";
 import { LanguageDialog } from "@/components/LanguageDialog";
 import { LockSetupDialog } from "@/components/LockSetupDialog";
 import { MediaLightbox } from "@/components/MediaLightbox";
+import { NotificationsBell } from "@/components/NotificationsBell";
 import { PinMessageDialog } from "@/components/PinMessageDialog";
 import {
 	RichTextEditor,
@@ -1917,7 +1918,36 @@ function ChatApp({
 	const [chatActionBusy, setChatActionBusy] = useState(false);
 	const [chatActionError, setChatActionError] = useState<string | null>(null);
 	const t = copy[locale];
-	const conversations = session.conversations;
+	// The system Notifications chat lives behind the header bell, never in
+	// any chat list, picker or search.
+	const conversations = useMemo(
+		() => session.conversations.filter((c) => !c.isNotifications),
+		[session.conversations],
+	);
+	const notificationsChat = session.conversations.find(
+		(c) => c.isNotifications,
+	);
+	const { ensureMessagesLoaded, loadOlderMessages, hideMessage } = session;
+	const loadNotificationsHistory = useCallback(
+		(chatId: string) => void ensureMessagesLoaded(chatId).catch(() => {}),
+		[ensureMessagesLoaded],
+	);
+	const loadOlderNotifications = useCallback(
+		(chatId: string) => void loadOlderMessages(chatId).catch(() => {}),
+		[loadOlderMessages],
+	);
+	const hideNotification = useCallback(
+		(chatId: string, messageId: string) => {
+			void hideMessage(chatId, messageId).then((result) => {
+				if (!result.ok) {
+					setSecretNotice({
+						message: `Couldn't delete the notification — ${result.error}.`,
+					});
+				}
+			});
+		},
+		[hideMessage],
+	);
 	const active =
 		conversations.find((conversation) => conversation.id === activeId) ??
 		conversations[0] ??
@@ -2102,8 +2132,6 @@ function ChatApp({
 	// active chat on load) stays activity-ordered, so opening the app
 	// doesn't silently redirect a returning user away from their actual
 	// most recent conversation.
-	const pinRank = (c: UIConversation) =>
-		savedMessagesPinned && c.isSelf ? 0 : c.isNotifications ? 1 : 2;
 	const filtered = conversations
 		.filter((conversation) => {
 			if (conversation.archived) return false;
@@ -2127,8 +2155,10 @@ function ChatApp({
 					m.text.toLowerCase().includes(trimmedQuery),
 			);
 		})
-		// Then Notifications, pinned right under it (or first).
-		.sort((a, b) => pinRank(a) - pinRank(b));
+		.sort((a, b) => {
+			if (!savedMessagesPinned) return 0;
+			return a.isSelf === b.isSelf ? 0 : a.isSelf ? -1 : 1;
+		});
 	const savedPinned = savedMessagesPinned && filtered[0]?.isSelf === true;
 
 	// When a chat only matched because of something *in* it rather than its
@@ -3046,7 +3076,7 @@ function ChatApp({
 			setChatActionError(result.error);
 			return;
 		}
-		const remaining = session.conversations.filter((c) => c.id !== active.id);
+		const remaining = conversations.filter((c) => c.id !== active.id);
 		setActiveId(remaining[0]?.id ?? null);
 	}
 
@@ -3133,7 +3163,7 @@ function ChatApp({
 			setChatActionError(result.error);
 			return;
 		}
-		const remaining = session.conversations.filter((c) => c.id !== active.id);
+		const remaining = conversations.filter((c) => c.id !== active.id);
 		setActiveId(remaining[0]?.id ?? null);
 	}
 
@@ -3232,9 +3262,8 @@ function ChatApp({
 	// locally, otherwise goes through the normal lookup+create flow.
 	async function openForwardedFromChat(userId: string, username: string) {
 		const fromId = activeId;
-		const existing = session.conversations.find(
-			(c) => c.otherUserId === userId,
-		);
+		if (userId === SYSTEM_USER_ID) return;
+		const existing = conversations.find((c) => c.otherUserId === userId);
 		if (existing) {
 			if (existing.id === fromId) return;
 			selectConversation(existing.id);
@@ -3490,6 +3519,13 @@ function ChatApp({
 					<UserPlus size={19} />
 				</button>
 				<div className="header-actions-right">
+					<NotificationsBell
+						chat={notificationsChat}
+						loadHistory={loadNotificationsHistory}
+						loadOlder={loadOlderNotifications}
+						markRead={session.markChatRead}
+						hide={hideNotification}
+					/>
 					<button
 						type="button"
 						className="icon-button"
