@@ -293,6 +293,7 @@ export default function LockPage() {
 			}}
 		>
 			<div className="lock-page-bg" aria-hidden="true">
+				<LockShellBackdrop />
 				<span className="lock-blob lock-blob-a" />
 				<span className="lock-blob lock-blob-b" />
 				<span className="lock-blob lock-blob-c" />
@@ -373,5 +374,75 @@ export default function LockPage() {
 				)}
 			</section>
 		</main>
+	);
+}
+
+// Widths (%) of the placeholder rows and bubbles — fixed, so the backdrop
+// looks the same on every visit and never reflects real data.
+const SHELL_ROWS = [72, 54, 80, 46, 66, 58, 76, 50, 62];
+const SHELL_BUBBLES: { side: "in" | "out"; width: number }[] = [
+	{ side: "in", width: 46 },
+	{ side: "out", width: 34 },
+	{ side: "in", width: 58 },
+	{ side: "in", width: 28 },
+	{ side: "out", width: 52 },
+	{ side: "in", width: 40 },
+	{ side: "out", width: 30 },
+	{ side: "out", width: 44 },
+];
+
+/**
+ * The chat app's layout drawn as blurred placeholder shapes behind the
+ * glass — header, chat list, open conversation — so the lock reads as
+ * "frosted glass over my chats" without any real chat, name or message
+ * ever being on this page.
+ */
+function LockShellBackdrop() {
+	return (
+		<div className="lock-shell">
+			<div className="lock-shell-header">
+				{[0, 1, 2, 3, 4].map((i) => (
+					<span key={i} className="lock-shell-icon" />
+				))}
+			</div>
+			<div className="lock-shell-body">
+				<div className="lock-shell-list">
+					<span className="lock-shell-search" />
+					{SHELL_ROWS.map((width, i) => (
+						// biome-ignore lint/suspicious/noArrayIndexKey: static decorative list
+						<div key={i} className="lock-shell-row">
+							<span className="lock-shell-avatar" />
+							<span className="lock-shell-lines">
+								<span
+									className="lock-shell-line"
+									style={{ width: `${width}%` }}
+								/>
+								<span
+									className="lock-shell-line is-faint"
+									style={{ width: `${Math.max(30, width - 18)}%` }}
+								/>
+							</span>
+						</div>
+					))}
+				</div>
+				<div className="lock-shell-chat">
+					<div className="lock-shell-chat-head">
+						<span className="lock-shell-avatar" />
+						<span className="lock-shell-line" style={{ width: "22%" }} />
+					</div>
+					<div className="lock-shell-bubbles">
+						{SHELL_BUBBLES.map((bubble, i) => (
+							<span
+								// biome-ignore lint/suspicious/noArrayIndexKey: static decorative list
+								key={i}
+								className={`lock-shell-bubble is-${bubble.side}`}
+								style={{ width: `${bubble.width}%` }}
+							/>
+						))}
+					</div>
+					<span className="lock-shell-composer" />
+				</div>
+			</div>
+		</div>
 	);
 }

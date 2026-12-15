@@ -5243,6 +5243,184 @@ label.search-field input::placeholder {
 	pointer-events: none;
 }
 
+/* Frosted-glass backdrop: the chat layout as blurred placeholder shapes
+   (no real data). Sits under the blobs; the veil keeps text readable. */
+.lock-shell {
+	position: absolute;
+	inset: -24px;
+	display: flex;
+	flex-direction: column;
+	background: var(--page);
+	filter: blur(9px) saturate(1.1);
+	opacity: 0.9;
+	transform: scale(1.02);
+	animation: lock-shell-breathe 14s ease-in-out infinite alternate;
+}
+
+.lock-shell::after {
+	position: absolute;
+	inset: 0;
+	content: "";
+	background: color-mix(in srgb, var(--page) 38%, transparent);
+}
+
+.lock-shell-header {
+	display: flex;
+	height: 56px;
+	flex: 0 0 auto;
+	align-items: center;
+	gap: 18px;
+	padding: 0 28px;
+	background: var(--panel);
+	border-bottom: 1px solid var(--line);
+}
+
+.lock-shell-icon {
+	width: 22px;
+	height: 22px;
+	background: var(--line);
+	border-radius: 7px;
+}
+
+.lock-shell-body {
+	display: flex;
+	min-height: 0;
+	flex: 1;
+}
+
+.lock-shell-list {
+	display: flex;
+	width: min(340px, 36%);
+	flex: 0 0 auto;
+	flex-direction: column;
+	gap: 6px;
+	padding: 16px 14px;
+	background: var(--panel);
+	border-right: 1px solid var(--line);
+}
+
+.lock-shell-search {
+	height: 38px;
+	margin-bottom: 10px;
+	background: var(--panel-muted);
+	border-radius: 12px;
+}
+
+.lock-shell-row {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 8px 6px;
+	border-radius: 12px;
+}
+
+.lock-shell-row:first-of-type {
+	background: var(--accent-wash);
+}
+
+.lock-shell-avatar {
+	width: 44px;
+	height: 44px;
+	flex: 0 0 auto;
+	background: linear-gradient(145deg, var(--accent), var(--accent-dark));
+	border-radius: 50%;
+	opacity: 0.55;
+}
+
+.lock-shell-lines {
+	display: flex;
+	min-width: 0;
+	flex: 1;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.lock-shell-line {
+	display: block;
+	height: 10px;
+	background: var(--line);
+	border-radius: 6px;
+}
+
+.lock-shell-line.is-faint {
+	height: 8px;
+	opacity: 0.6;
+}
+
+.lock-shell-chat {
+	display: flex;
+	min-width: 0;
+	flex: 1;
+	flex-direction: column;
+}
+
+.lock-shell-chat-head {
+	display: flex;
+	height: 64px;
+	align-items: center;
+	gap: 12px;
+	padding: 0 22px;
+	background: var(--panel);
+	border-bottom: 1px solid var(--line);
+}
+
+.lock-shell-chat-head .lock-shell-avatar {
+	width: 38px;
+	height: 38px;
+}
+
+.lock-shell-bubbles {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	justify-content: flex-end;
+	gap: 12px;
+	padding: 24px 28px;
+}
+
+.lock-shell-bubble {
+	display: block;
+	height: 38px;
+	background: var(--panel);
+	border-radius: 16px 16px 16px 6px;
+}
+
+.lock-shell-bubble.is-out {
+	align-self: flex-end;
+	background: color-mix(in srgb, var(--accent) 30%, var(--panel));
+	border-radius: 16px 16px 6px 16px;
+}
+
+.lock-shell-composer {
+	height: 52px;
+	margin: 0 22px 18px;
+	background: var(--panel);
+	border: 1px solid var(--line);
+	border-radius: 16px;
+}
+
+@keyframes lock-shell-breathe {
+	to {
+		transform: scale(1.05);
+	}
+}
+
+@media (max-width: 720px) {
+	.lock-shell-chat {
+		display: none;
+	}
+	.lock-shell-list {
+		width: 100%;
+		border-right: 0;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.lock-shell {
+		animation: none;
+	}
+}
+
 .lock-blob {
 	position: absolute;
 	width: 52vmax;
