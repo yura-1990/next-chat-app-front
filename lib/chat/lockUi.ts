@@ -208,3 +208,17 @@ export function validateIdle(value: number, unit: IdleUnit): string | null {
 		? IDLE_RANGE_MESSAGE
 		: null;
 }
+
+/**
+ * Whether the picker's draft differs from the saved auto-lock time —
+ * compared as totals, so "60 minutes" over a saved hour is no change.
+ * An invalid draft always counts as a change (it can't be the saved one).
+ */
+export function isIdleChanged(
+	value: number,
+	unit: IdleUnit,
+	savedSeconds: number,
+): boolean {
+	if (validateIdle(value, unit)) return true;
+	return toSeconds(value, unit) !== savedSeconds;
+}

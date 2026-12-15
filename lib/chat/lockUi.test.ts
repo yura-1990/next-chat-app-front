@@ -9,6 +9,7 @@ import {
 	heartbeatDue,
 	initialsFor,
 	isIdle,
+	isIdleChanged,
 	isLockNotEnabledError,
 	maskedCells,
 	msUntilNextMinute,
@@ -214,5 +215,20 @@ describe("validatePasscodePair", () => {
 		expect(validatePasscodePair(" ab ", "ab")).toEqual({
 			repeat: "Passcodes don't match",
 		});
+	});
+});
+
+describe("isIdleChanged", () => {
+	test("same total in another unit is not a change", () => {
+		expect(isIdleChanged(60, "minutes", 3600)).toBe(false);
+		expect(isIdleChanged(1, "hours", 3600)).toBe(false);
+	});
+	test("a different value or unit is a change", () => {
+		expect(isIdleChanged(2, "hours", 3600)).toBe(true);
+		expect(isIdleChanged(1, "days", 3600)).toBe(true);
+	});
+	test("an unparseable or invalid draft counts as changed", () => {
+		expect(isIdleChanged(Number.NaN, "hours", 3600)).toBe(true);
+		expect(isIdleChanged(0, "hours", 3600)).toBe(true);
 	});
 });

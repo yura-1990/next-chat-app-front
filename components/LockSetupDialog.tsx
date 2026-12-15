@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, ChevronDown, Lock, Minus, Plus } from "lucide-react";
+import { ArrowLeft, ChevronDown, Lock, Minus, Plus, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
 	describeLockError,
@@ -21,6 +21,7 @@ import {
 	resetLockWithPassword,
 	setLockIdleSeconds,
 	setupLock,
+	verifyLock,
 } from "@/lib/chat/lock";
 import {
 	canSubmitPasscode,
@@ -30,6 +31,7 @@ import {
 	IDLE_RANGE_MESSAGE,
 	IDLE_UNITS,
 	type IdleUnit,
+	isIdleChanged,
 	toSeconds,
 	validateIdle,
 	validatePasscodePair,
@@ -119,15 +121,15 @@ export function LockSetupDialog({
 						<AutoLockRow
 							token={token}
 							idleSeconds={idleSeconds}
+							requirePasscode
 							onSaved={() => onChanged(true)}
 							onForceLogout={onForceLogout}
+							onForgot={() => {
+								setForgotNotice(null);
+								setView("forgot");
+							}}
 						/>
 					) : null}
-				</div>
-				<div className="pin-dialog-actions lock-single-action">
-					<button type="button" className="pin-dialog-cancel" onClick={onClose}>
-						Close
-					</button>
 				</div>
 			</div>
 		);
@@ -174,7 +176,7 @@ export function LockSetupDialog({
 					return { done: true };
 				}}
 				onForceLogout={onForceLogout}
-				// Cancel flips the switch back: off for setup, on after Forgot.
+				// Back flips the switch back: off for setup, on after Forgot.
 				onCancel={credentials ? backToOn : () => setView("off")}
 			/>
 		);
@@ -189,6 +191,8 @@ export function LockSetupDialog({
 				<AutoLockRow
 					token={token}
 					idleSeconds={idleSeconds}
+					// The passcode was just set: no need to ask for it again.
+					requirePasscode={false}
 					onSaved={() => onChanged(true)}
 					onForceLogout={onForceLogout}
 				/>
@@ -244,6 +248,14 @@ export function LockSetupDialog({
 				aria-modal="true"
 				aria-label="App Lock"
 			>
+				<button
+					type="button"
+					className="icon-button lock-dialog-close"
+					onClick={onClose}
+					aria-label="Close"
+				>
+					<X size={18} />
+				</button>
 				{body}
 			</div>
 		</div>
@@ -388,7 +400,7 @@ function SetPasscodeScreen({
 			/>
 			<div className="pin-dialog-actions">
 				<button type="button" className="pin-dialog-cancel" onClick={onCancel}>
-					Cancel
+					Back
 				</button>
 				<button type="submit" className="pin-dialog-confirm" disabled={busy}>
 					<Lock size={15} strokeWidth={2.4} aria-hidden="true" />
@@ -513,7 +525,7 @@ function TurnOffScreen({
 			</button>
 			<div className="pin-dialog-actions">
 				<button type="button" className="pin-dialog-cancel" onClick={onBack}>
-					Cancel
+					Back
 				</button>
 				<button
 					type="submit"
@@ -528,21 +540,32 @@ function TurnOffScreen({
 }
 
 /**
- * "Auto-lock after [− n +] [unit ▾] [Save]" — any whole number of
- * seconds / minutes / hours / days / weeks between 10 seconds and 30 days,
- * saved as seconds (`PATCH /security/lock/settings`). A 423 (locked
- * meanwhile) already sends the page to /lock via lockSignal.
+ * "Auto-lock after [− n +] [unit ▾]" — any whole number of seconds /
+ * minutes / hours / days / weeks between 10 seconds and 30 days, saved as
+ * seconds (`PATCH /security/lock/settings`).
+ *
+ * With `requirePasscode` (the lock is on) a change has to be confirmed:
+ * as soon as the value differs from the saved one, a passcode field and
+ * Save slide in; Save checks the passcode with `/verify` first (attempts
+ * left, lockout countdown, forced sign-out) and only then saves. Going
+ * back to the saved value hides it again. A 423 (locked meanwhile) already
+ * sends the page to /lock via lockSignal.
  */
 function AutoLockRow({
 	token,
 	idleSeconds,
+	requirePasscode,
 	onSaved,
 	onForceLogout,
+	onForgot,
 }: {
 	token: string;
 	idleSeconds: number;
+	requirePasscode: boolean;
 	onSaved: () => void;
 	onForceLogout: () => void;
+	/** "Forgot passcode?" under the confirm field. */
+	onForgot?: () => void;
 }) {
 	const initial = fromSeconds(idleSeconds);
 	const [draft, setDraft] = useState(String(initial.value));
@@ -550,24 +573,65 @@ function AutoLockRow({
 	const [saved, setSaved] = useState(idleSeconds);
 	const [busy, setBusy] = useState(false);
 	const [message, setMessage] = useState<string | null>(null);
+	const [passcode, setPasscode] = useState("");
+	const [reveal, setReveal] = useState(false);
+	const [passError, setPassError] = useState<string | null>(null);
+	const [passErrorKey, setPassErrorKey] = useState(0);
+	const [lockedUntil, setLockedUntil] = useState<number | null>(null);
+	const lockout = useLockoutSeconds(lockedUntil);
 
 	const parsed = draft.trim() === "" ? Number.NaN : Number(draft);
 	const problem = validateIdle(parsed, unit);
 	const total = problem ? null : toSeconds(parsed, unit);
+	const changed = isIdleChanged(parsed, unit, saved);
+	const confirming = requirePasscode && changed;
+
+	function edited() {
+		setMessage(null);
+	}
 
 	function step(delta: number) {
 		const base = Number.isInteger(parsed) ? parsed : initial.value;
 		setDraft(String(Math.max(1, base + delta)));
-		setMessage(null);
+		edited();
+	}
+
+	function failPasscode(text: string | null) {
+		setPassError(text);
+		setPassErrorKey((key) => key + 1);
+		setPasscode("");
 	}
 
 	async function save() {
-		if (total === null || busy) return;
+		if (total === null || busy || !changed) return;
+		if (requirePasscode && (lockout > 0 || !canSubmitPasscode(passcode))) {
+			if (lockout === 0) failPasscode(describeInvalidPasscode());
+			return;
+		}
 		setBusy(true);
 		setMessage(null);
 		try {
+			if (requirePasscode) {
+				const checked = await verifyLock(token, passcode);
+				if (!checked.ok) {
+					if (checked.reason === "force_logout") {
+						onForceLogout();
+						return;
+					}
+					if (checked.reason === "locked_out") {
+						setLockedUntil(Date.now() + checked.retryAfterMs);
+						failPasscode(null);
+						return;
+					}
+					failPasscode(describeLockOutcome(checked));
+					return;
+				}
+			}
 			await setLockIdleSeconds(token, total);
 			setSaved(total);
+			setPasscode("");
+			setPassError(null);
+			setReveal(false);
 			setMessage(`Saved — locks after ${formatIdle(total)}`);
 			onSaved();
 		} catch (err) {
@@ -575,15 +639,33 @@ function AutoLockRow({
 				onForceLogout();
 				return;
 			}
-			setMessage(
-				err instanceof ApiError && err.status === 400
-					? IDLE_RANGE_MESSAGE
-					: GENERIC_LOCK_ERROR,
-			);
+			if (err instanceof ApiError && err.status === 400 && !requirePasscode) {
+				setMessage(IDLE_RANGE_MESSAGE);
+			} else if (err instanceof ApiError && err.status === 400) {
+				// Either the passcode's shape (from /verify) or the range.
+				failPasscode(describeLockError(err));
+			} else {
+				setMessage(GENERIC_LOCK_ERROR);
+			}
 		} finally {
 			setBusy(false);
 		}
 	}
+
+	const saveButton = (
+		<button
+			type="button"
+			className={
+				confirming
+					? "pin-dialog-confirm lock-autolock-confirm-save"
+					: "lock-autolock-save"
+			}
+			onClick={() => void save()}
+			disabled={busy || total === null || !changed || lockout > 0}
+		>
+			{busy ? "Saving…" : "Save"}
+		</button>
+	);
 
 	return (
 		<div className="lock-autolock">
@@ -615,10 +697,10 @@ function AutoLockRow({
 					aria-describedby="lock-autolock-message"
 					onChange={(event) => {
 						setDraft(event.target.value);
-						setMessage(null);
+						edited();
 					}}
 					onKeyDown={(event) => {
-						if (event.key === "Enter") void save();
+						if (event.key === "Enter" && !requirePasscode) void save();
 					}}
 				/>
 				<button
@@ -637,7 +719,7 @@ function AutoLockRow({
 						value={unit}
 						onChange={(event) => {
 							setUnit(event.target.value as IdleUnit);
-							setMessage(null);
+							edited();
 						}}
 					>
 						{IDLE_UNITS.map((option) => (
@@ -652,14 +734,7 @@ function AutoLockRow({
 						aria-hidden="true"
 					/>
 				</span>
-				<button
-					type="button"
-					className="lock-autolock-save"
-					onClick={() => void save()}
-					disabled={busy || total === null || total === saved}
-				>
-					{busy ? "Saving…" : "Save"}
-				</button>
+				{requirePasscode ? null : saveButton}
 			</div>
 			<p
 				id="lock-autolock-message"
@@ -668,6 +743,38 @@ function AutoLockRow({
 			>
 				{problem ?? message ?? ""}
 			</p>
+			{confirming ? (
+				<div className="lock-autolock-confirm">
+					<label className="lock-field-label" htmlFor="lock-autolock-passcode">
+						Enter passcode to save
+					</label>
+					<MaskedPasscodeField
+						id="lock-autolock-passcode"
+						label="Passcode"
+						value={passcode}
+						onChange={(value) => {
+							setPasscode(value);
+							setPassError(null);
+						}}
+						onEnter={() => void save()}
+						reveal={reveal}
+						onToggleReveal={() => setReveal((on) => !on)}
+						message={lockout > 0 ? lockoutMessage(lockout) : passError}
+						errorKey={passErrorKey}
+						disabled={busy || lockout > 0}
+					/>
+					{onForgot ? (
+						<button
+							type="button"
+							className="lock-link lock-forgot-link"
+							onClick={onForgot}
+						>
+							Forgot passcode?
+						</button>
+					) : null}
+					{saveButton}
+				</div>
+			) : null}
 		</div>
 	);
 }
