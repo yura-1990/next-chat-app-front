@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
+	bestUnit,
 	canSubmitPasscode,
-	clampIdleMinutes,
 	describeInvalidPasscode,
 	formatClock,
+	formatIdle,
+	fromSeconds,
 	heartbeatDue,
 	initialsFor,
 	isIdle,
@@ -17,6 +19,8 @@ import {
 	passcodeProgressLabel,
 	sanitizePasscode,
 	secondsLeft,
+	toSeconds,
+	validateIdle,
 	validatePasscodePair,
 } from "./lockUi";
 
@@ -70,12 +74,46 @@ describe("passcodeProgressLabel", () => {
 	});
 });
 
-describe("clampIdleMinutes", () => {
-	test("keeps 1–300 whole minutes", () => {
-		expect(clampIdleMinutes(0)).toBe(1);
-		expect(clampIdleMinutes(301)).toBe(300);
-		expect(clampIdleMinutes(4.6)).toBe(5);
-		expect(clampIdleMinutes(Number.NaN)).toBe(1);
+describe("idle time units", () => {
+	test("toSeconds multiplies by the unit", () => {
+		expect(toSeconds(10, "seconds")).toBe(10);
+		expect(toSeconds(5, "minutes")).toBe(300);
+		expect(toSeconds(2, "hours")).toBe(7200);
+		expect(toSeconds(1, "days")).toBe(86_400);
+		expect(toSeconds(1, "weeks")).toBe(604_800);
+	});
+	test("bestUnit picks the largest whole unit", () => {
+		expect(bestUnit(60)).toEqual({ value: 1, unit: "minutes" });
+		expect(bestUnit(90)).toEqual({ value: 90, unit: "seconds" });
+		expect(bestUnit(3600)).toEqual({ value: 1, unit: "hours" });
+		expect(bestUnit(5400)).toEqual({ value: 90, unit: "minutes" });
+		expect(bestUnit(86_400 * 3)).toEqual({ value: 3, unit: "days" });
+		expect(bestUnit(604_800 * 2)).toEqual({ value: 2, unit: "weeks" });
+		expect(bestUnit(30 * 86_400)).toEqual({ value: 30, unit: "days" });
+	});
+	test("fromSeconds is the inverse for any whole unit", () => {
+		const { value, unit } = fromSeconds(7200);
+		expect(toSeconds(value, unit)).toBe(7200);
+	});
+	test("formatIdle says it in words", () => {
+		expect(formatIdle(3600)).toBe("1 hour");
+		expect(formatIdle(90)).toBe("90 seconds");
+		expect(formatIdle(60)).toBe("1 minute");
+		expect(formatIdle(1_209_600)).toBe("2 weeks");
+	});
+	test("validateIdle: 10 seconds .. 30 days, whole positive numbers", () => {
+		const range = "Between 10 seconds and 30 days";
+		expect(validateIdle(10, "seconds")).toBe(null);
+		expect(validateIdle(9, "seconds")).toBe(range);
+		expect(validateIdle(30, "days")).toBe(null);
+		expect(validateIdle(31, "days")).toBe(range);
+		expect(validateIdle(4, "weeks")).toBe(null);
+		expect(validateIdle(5, "weeks")).toBe(range);
+		expect(validateIdle(720, "hours")).toBe(null);
+		expect(validateIdle(721, "hours")).toBe(range);
+		expect(validateIdle(1.5, "hours")).toBe(range);
+		expect(validateIdle(0, "minutes")).toBe(range);
+		expect(validateIdle(Number.NaN, "minutes")).toBe(range);
 	});
 });
 

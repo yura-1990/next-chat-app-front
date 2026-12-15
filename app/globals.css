@@ -5737,3 +5737,71 @@ label.search-field input::placeholder {
 		transition: none;
 	}
 }
+
+/* ---------- App Lock: auto-lock number + unit picker ---------- */
+.lock-autolock-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.lock-autolock-current {
+	color: var(--accent);
+	font-size: calc(12px * var(--text-scale, 1));
+	font-weight: 600;
+}
+
+.lock-autolock-controls {
+	flex-wrap: wrap;
+	row-gap: 8px;
+}
+
+.lock-autolock-select-wrap {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+}
+
+.lock-autolock-select {
+	height: 30px;
+	padding: 0 28px 0 10px;
+	color: var(--ink);
+	font: inherit;
+	font-size: calc(12.5px * var(--text-scale, 1));
+	font-weight: 600;
+	background: var(--panel-raised);
+	border: 1px solid var(--line);
+	border-radius: 9px;
+	cursor: pointer;
+	appearance: none;
+	-webkit-appearance: none;
+}
+
+.lock-autolock-select:hover {
+	border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+
+.lock-autolock-select:focus-visible,
+.lock-autolock-step:focus-visible,
+.lock-autolock-save:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+/* Native option lists follow the page colours in both themes. */
+.lock-autolock-select option {
+	color: var(--ink);
+	background: var(--panel-raised);
+}
+
+.lock-autolock-chevron {
+	position: absolute;
+	right: 9px;
+	color: var(--muted);
+	pointer-events: none;
+}
+
+.lock-autolock-message.is-error {
+	color: #e5484d;
+}

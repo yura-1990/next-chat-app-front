@@ -203,17 +203,17 @@ function isOutcomeBody(
 }
 
 /**
- * `PATCH /security/lock/settings` — auto-lock idle time in whole minutes
- * (1–300). 204 on success; 400 when out of range; 423 while locked (the
- * page is then sent to /lock by lockSignal).
+ * `PATCH /security/lock/settings` — auto-lock idle time in seconds
+ * (10 .. 30 days). 204 on success; 400 when out of range; 423 while
+ * locked (the page is then sent to /lock by lockSignal).
  */
-export async function setLockIdleMinutes(
+export async function setLockIdleSeconds(
 	token: string,
-	idleMinutes: number,
+	idleSeconds: number,
 ): Promise<void> {
 	await request("/security/lock/settings", {
 		method: "PATCH",
 		token,
-		body: JSON.stringify({ idle_minutes: idleMinutes }),
+		body: JSON.stringify({ idle_seconds: idleSeconds }),
 	});
 }

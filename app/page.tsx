@@ -1686,7 +1686,7 @@ function ChatApp({
 	const lock = useAppLock({
 		token: session.session?.token ?? null,
 		lockEnabled: session.myProfile.lockEnabled,
-		idleMinutes: session.myProfile.lockIdleMinutes,
+		idleSeconds: session.myProfile.lockIdleSeconds,
 		onLock: onLocked,
 		onSignedOut,
 	});
@@ -5604,7 +5604,7 @@ function ChatApp({
 				<LockSetupDialog
 					token={me.token}
 					lockEnabled={session.myProfile.lockEnabled ?? false}
-					idleMinutes={session.myProfile.lockIdleMinutes}
+					idleSeconds={session.myProfile.lockIdleSeconds}
 					onChanged={() => void session.refreshMyProfile()}
 					onForceLogout={onSignedOut}
 					onClose={() => setLockDialogOpen(false)}

@@ -5,10 +5,6 @@
 export const PASSCODE_MIN = 4;
 export const PASSCODE_MAX = 32;
 
-/** Auto-lock idle time, whole minutes (server accepts 1–300). */
-export const IDLE_MINUTES_MIN = 1;
-export const IDLE_MINUTES_MAX = 300;
-
 // Control characters (newlines, tabs, NUL, …) can't be typed into a
 // single-line field anyway and only sneak in via paste.
 const CONTROL_CHARS = /\p{Cc}/gu;
@@ -68,15 +64,6 @@ export function passcodeBoxSize(boxes: number): number {
 export function passcodeProgressLabel(passcode: string): string {
 	const count = passcodeLength(passcode);
 	return `${count} ${count === 1 ? "character" : "characters"} entered`;
-}
-
-/** Whole minutes within the server's allowed auto-lock range. */
-export function clampIdleMinutes(value: number): number {
-	if (!Number.isFinite(value)) return IDLE_MINUTES_MIN;
-	return Math.min(
-		IDLE_MINUTES_MAX,
-		Math.max(IDLE_MINUTES_MIN, Math.round(value)),
-	);
 }
 
 /** `HH:MM`, 24-hour, zero-padded — the lock page's big clock. */
@@ -159,4 +146,65 @@ export function validatePasscodePair(
 	if (!canSubmitPasscode(first)) return { first: describeInvalidPasscode() };
 	if (first !== repeat) return { repeat: PASSCODES_DONT_MATCH };
 	return null;
+}
+
+// ---- Auto-lock time: number + unit, stored as seconds ----
+
+export type IdleUnit = "seconds" | "minutes" | "hours" | "days" | "weeks";
+
+export const IDLE_UNITS: { unit: IdleUnit; label: string }[] = [
+	{ unit: "seconds", label: "Seconds" },
+	{ unit: "minutes", label: "Minutes" },
+	{ unit: "hours", label: "Hours" },
+	{ unit: "days", label: "Days" },
+	{ unit: "weeks", label: "Weeks" },
+];
+
+const UNIT_SECONDS: Record<IdleUnit, number> = {
+	seconds: 1,
+	minutes: 60,
+	hours: 3_600,
+	days: 86_400,
+	weeks: 604_800,
+};
+
+/** Server-accepted auto-lock range: 10 seconds .. 30 days. */
+export const IDLE_SECONDS_MIN = 10;
+export const IDLE_SECONDS_MAX = 30 * 86_400;
+export const DEFAULT_IDLE_SECONDS = 60;
+export const IDLE_RANGE_MESSAGE = "Between 10 seconds and 30 days";
+
+export function toSeconds(value: number, unit: IdleUnit): number {
+	return value * UNIT_SECONDS[unit];
+}
+
+/** The largest unit that expresses `seconds` as a whole number. */
+export function bestUnit(seconds: number): { value: number; unit: IdleUnit } {
+	const units: IdleUnit[] = ["weeks", "days", "hours", "minutes"];
+	for (const unit of units) {
+		const size = UNIT_SECONDS[unit];
+		if (seconds >= size && seconds % size === 0) {
+			return { value: seconds / size, unit };
+		}
+	}
+	return { value: seconds, unit: "seconds" };
+}
+
+/** Same as bestUnit — the picker's starting value for a stored time. */
+export const fromSeconds = bestUnit;
+
+/** "1 hour", "90 seconds", "2 weeks". */
+export function formatIdle(seconds: number): string {
+	const { value, unit } = bestUnit(seconds);
+	const word = value === 1 ? unit.slice(0, -1) : unit;
+	return `${value} ${word}`;
+}
+
+/** `null` when `value` `unit` is a whole, positive, in-range time. */
+export function validateIdle(value: number, unit: IdleUnit): string | null {
+	if (!Number.isInteger(value) || value < 1) return IDLE_RANGE_MESSAGE;
+	const total = toSeconds(value, unit);
+	return total < IDLE_SECONDS_MIN || total > IDLE_SECONDS_MAX
+		? IDLE_RANGE_MESSAGE
+		: null;
 }

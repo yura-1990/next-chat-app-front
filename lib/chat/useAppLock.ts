@@ -3,13 +3,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, lockSession, sendLockHeartbeat } from "@/lib/chat/lock";
 import { LOCKED_STATUS } from "@/lib/chat/lockSignal";
-import { heartbeatDue, isIdle, parseActivityStamp } from "@/lib/chat/lockUi";
+import {
+	DEFAULT_IDLE_SECONDS,
+	heartbeatDue,
+	isIdle,
+	parseActivityStamp,
+} from "@/lib/chat/lockUi";
 
-/** Default auto-lock when /me doesn't say otherwise: 1 minute. */
-export const DEFAULT_IDLE_MINUTES = 1;
 export const HEARTBEAT_MS = 30_000;
 /** How often a tab checks whether every tab has gone idle. */
-const IDLE_CHECK_MS = 5_000;
+const IDLE_CHECK_MS = 2_000;
 /** Activity is recorded at most this often (mousemove/scroll fire a lot). */
 const ACTIVITY_THROTTLE_MS = 1_000;
 /** The lock request may not hold anything up for longer than this. */
@@ -81,7 +84,7 @@ function trackActivity(): { lastActivity: () => number; stop: () => void } {
  * device session) and on the `/lock` route; this hook only decides *when*
  * to lock and keeps an active session unlocked:
  * - with the lock on, once every tab has been idle for the chosen
- *   auto-lock time (`idleMinutes`, 1–300; pointer, key, wheel, touch,
+ *   auto-lock time (`idleSeconds`, 10 s .. 30 days; pointer, key, wheel, touch,
  *   scroll, mouse move all count) → lock;
  * - every HEARTBEAT_MS, while some tab was active within that window,
  *   `POST /security/lock/heartbeat` — the server's own window is only
@@ -95,13 +98,13 @@ function trackActivity(): { lastActivity: () => number; stop: () => void } {
 export function useAppLock(opts: {
 	token: string | null;
 	lockEnabled: boolean | null;
-	/** Auto-lock after this many idle minutes. */
-	idleMinutes?: number;
+	/** Auto-lock after this many idle seconds. */
+	idleSeconds?: number;
 	onLock: () => void;
 	onSignedOut: () => void;
 }) {
 	const { token, lockEnabled, onLock, onSignedOut } = opts;
-	const idleMs = (opts.idleMinutes ?? DEFAULT_IDLE_MINUTES) * 60_000;
+	const idleMs = (opts.idleSeconds ?? DEFAULT_IDLE_SECONDS) * 1000;
 	// Set the moment a lock starts — the secret vault and dialogs clear on
 	// it right away.
 	const [locking, setLocking] = useState(false);

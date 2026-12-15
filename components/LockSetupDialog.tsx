@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, Lock, Minus, Plus } from "lucide-react";
+import { ArrowLeft, ChevronDown, Lock, Minus, Plus } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
 	describeLockError,
@@ -19,23 +19,27 @@ import {
 	ApiError,
 	disableLock,
 	resetLockWithPassword,
-	setLockIdleMinutes,
+	setLockIdleSeconds,
 	setupLock,
 } from "@/lib/chat/lock";
 import {
 	canSubmitPasscode,
-	clampIdleMinutes,
 	describeInvalidPasscode,
-	IDLE_MINUTES_MAX,
-	IDLE_MINUTES_MIN,
+	formatIdle,
+	fromSeconds,
+	IDLE_RANGE_MESSAGE,
+	IDLE_UNITS,
+	type IdleUnit,
+	toSeconds,
+	validateIdle,
 	validatePasscodePair,
 } from "@/lib/chat/lockUi";
 
 type Props = {
 	token: string;
 	lockEnabled: boolean;
-	/** Current auto-lock time, idle minutes. */
-	idleMinutes: number;
+	/** Current auto-lock time, idle seconds. */
+	idleSeconds: number;
 	onChanged: (lockEnabled: boolean) => void;
 	onForceLogout: () => void;
 	onClose: () => void;
@@ -56,7 +60,7 @@ type View = "off" | "set" | "autolock" | "on" | "disable" | "forgot";
 export function LockSetupDialog({
 	token,
 	lockEnabled,
-	idleMinutes,
+	idleSeconds,
 	onChanged,
 	onForceLogout,
 	onClose,
@@ -114,7 +118,7 @@ export function LockSetupDialog({
 					{on ? (
 						<AutoLockRow
 							token={token}
-							idleMinutes={idleMinutes}
+							idleSeconds={idleSeconds}
 							onSaved={() => onChanged(true)}
 							onForceLogout={onForceLogout}
 						/>
@@ -184,7 +188,7 @@ export function LockSetupDialog({
 				</p>
 				<AutoLockRow
 					token={token}
-					idleMinutes={idleMinutes}
+					idleSeconds={idleSeconds}
 					onSaved={() => onChanged(true)}
 					onForceLogout={onForceLogout}
 				/>
@@ -524,47 +528,47 @@ function TurnOffScreen({
 }
 
 /**
- * "Auto-lock after N min" with − / + steppers and Save
- * (`PATCH /security/lock/settings`). A 423 (locked meanwhile) already sends
- * the page to /lock via lockSignal.
+ * "Auto-lock after [− n +] [unit ▾] [Save]" — any whole number of
+ * seconds / minutes / hours / days / weeks between 10 seconds and 30 days,
+ * saved as seconds (`PATCH /security/lock/settings`). A 423 (locked
+ * meanwhile) already sends the page to /lock via lockSignal.
  */
 function AutoLockRow({
 	token,
-	idleMinutes,
+	idleSeconds,
 	onSaved,
 	onForceLogout,
 }: {
 	token: string;
-	idleMinutes: number;
+	idleSeconds: number;
 	onSaved: () => void;
 	onForceLogout: () => void;
 }) {
-	const [draft, setDraft] = useState(String(idleMinutes));
-	const [saved, setSaved] = useState(idleMinutes);
+	const initial = fromSeconds(idleSeconds);
+	const [draft, setDraft] = useState(String(initial.value));
+	const [unit, setUnit] = useState<IdleUnit>(initial.unit);
+	const [saved, setSaved] = useState(idleSeconds);
 	const [busy, setBusy] = useState(false);
 	const [message, setMessage] = useState<string | null>(null);
 
-	const parsed = Number(draft);
-	const valid =
-		draft.trim() !== "" &&
-		Number.isInteger(parsed) &&
-		parsed >= IDLE_MINUTES_MIN &&
-		parsed <= IDLE_MINUTES_MAX;
+	const parsed = draft.trim() === "" ? Number.NaN : Number(draft);
+	const problem = validateIdle(parsed, unit);
+	const total = problem ? null : toSeconds(parsed, unit);
 
 	function step(delta: number) {
-		const base = Number.isFinite(parsed) ? parsed : saved;
-		setDraft(String(clampIdleMinutes(base + delta)));
+		const base = Number.isInteger(parsed) ? parsed : initial.value;
+		setDraft(String(Math.max(1, base + delta)));
 		setMessage(null);
 	}
 
 	async function save() {
-		if (!valid) return;
+		if (total === null || busy) return;
 		setBusy(true);
 		setMessage(null);
 		try {
-			await setLockIdleMinutes(token, parsed);
-			setSaved(parsed);
-			setMessage("Saved");
+			await setLockIdleSeconds(token, total);
+			setSaved(total);
+			setMessage(`Saved — locks after ${formatIdle(total)}`);
 			onSaved();
 		} catch (err) {
 			if (err instanceof ApiError && err.status === 401) {
@@ -573,7 +577,7 @@ function AutoLockRow({
 			}
 			setMessage(
 				err instanceof ApiError && err.status === 400
-					? `Choose ${IDLE_MINUTES_MIN}–${IDLE_MINUTES_MAX} minutes.`
+					? IDLE_RANGE_MESSAGE
 					: GENERIC_LOCK_ERROR,
 			);
 		} finally {
@@ -583,28 +587,32 @@ function AutoLockRow({
 
 	return (
 		<div className="lock-autolock">
-			<label className="lock-autolock-label" htmlFor="lock-autolock-minutes">
-				Auto-lock after
-			</label>
+			<div className="lock-autolock-head">
+				<label className="lock-autolock-label" htmlFor="lock-autolock-value">
+					Auto-lock after
+				</label>
+				<span className="lock-autolock-current">{formatIdle(saved)}</span>
+			</div>
 			<div className="lock-autolock-controls">
 				<button
 					type="button"
 					className="lock-autolock-step"
 					onClick={() => step(-1)}
-					disabled={busy || (valid && parsed <= IDLE_MINUTES_MIN)}
-					aria-label="One minute less"
+					disabled={busy || (Number.isInteger(parsed) && parsed <= 1)}
+					aria-label="Less"
 				>
 					<Minus size={14} />
 				</button>
 				<input
-					id="lock-autolock-minutes"
+					id="lock-autolock-value"
 					className="lock-autolock-input"
 					type="number"
 					inputMode="numeric"
-					min={IDLE_MINUTES_MIN}
-					max={IDLE_MINUTES_MAX}
+					min={1}
 					step={1}
 					value={draft}
+					aria-invalid={problem ? true : undefined}
+					aria-describedby="lock-autolock-message"
 					onChange={(event) => {
 						setDraft(event.target.value);
 						setMessage(null);
@@ -613,29 +621,52 @@ function AutoLockRow({
 						if (event.key === "Enter") void save();
 					}}
 				/>
-				<span className="lock-autolock-unit">min</span>
 				<button
 					type="button"
 					className="lock-autolock-step"
 					onClick={() => step(1)}
-					disabled={busy || (valid && parsed >= IDLE_MINUTES_MAX)}
-					aria-label="One minute more"
+					disabled={busy}
+					aria-label="More"
 				>
 					<Plus size={14} />
 				</button>
+				<span className="lock-autolock-select-wrap">
+					<select
+						className="lock-autolock-select"
+						aria-label="Unit"
+						value={unit}
+						onChange={(event) => {
+							setUnit(event.target.value as IdleUnit);
+							setMessage(null);
+						}}
+					>
+						{IDLE_UNITS.map((option) => (
+							<option key={option.unit} value={option.unit}>
+								{option.label}
+							</option>
+						))}
+					</select>
+					<ChevronDown
+						size={14}
+						className="lock-autolock-chevron"
+						aria-hidden="true"
+					/>
+				</span>
 				<button
 					type="button"
 					className="lock-autolock-save"
 					onClick={() => void save()}
-					disabled={busy || !valid || parsed === saved}
+					disabled={busy || total === null || total === saved}
 				>
 					{busy ? "Saving…" : "Save"}
 				</button>
 			</div>
-			<p className="lock-autolock-message" role="status">
-				{!valid
-					? `${IDLE_MINUTES_MIN}–${IDLE_MINUTES_MAX} minutes`
-					: (message ?? "")}
+			<p
+				id="lock-autolock-message"
+				className={`lock-autolock-message${problem ? " is-error" : ""}`}
+				role="status"
+			>
+				{problem ?? message ?? ""}
 			</p>
 		</div>
 	);

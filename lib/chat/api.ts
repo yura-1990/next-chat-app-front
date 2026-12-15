@@ -522,8 +522,8 @@ export type MyProfile = {
 	lockEnabled: boolean;
 	/** This device session is locked server-side (App Lock v2). */
 	sessionLocked: boolean;
-	/** App Lock auto-lock after this many idle minutes (1–300). */
-	lockIdleMinutes: number;
+	/** App Lock auto-lock after this many idle seconds (10 s .. 30 days). */
+	lockIdleSeconds: number;
 	email: string | null;
 };
 
@@ -536,6 +536,7 @@ export async function getMe(token: string): Promise<MyProfile> {
 		avatar_url: string | null;
 		lock_enabled: boolean;
 		session_locked?: boolean;
+		lock_idle_seconds?: number;
 		lock_idle_minutes?: number;
 		email: string | null;
 	};
@@ -547,7 +548,9 @@ export async function getMe(token: string): Promise<MyProfile> {
 		avatarUrl: body.avatar_url ? mediaUrl(body.avatar_url) : null,
 		lockEnabled: body.lock_enabled,
 		sessionLocked: body.session_locked ?? false,
-		lockIdleMinutes: body.lock_idle_minutes ?? 1,
+		lockIdleSeconds:
+			body.lock_idle_seconds ??
+			(body.lock_idle_minutes !== undefined ? body.lock_idle_minutes * 60 : 60),
 		email: body.email,
 	};
 }
